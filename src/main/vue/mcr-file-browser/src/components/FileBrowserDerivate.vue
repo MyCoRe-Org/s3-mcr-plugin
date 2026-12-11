@@ -134,7 +134,7 @@ type CommandTarget = {
 
 const COMMAND_SHELLS: { id: CommandShell, label: string, icon: string }[] = [
   { id: 'posix', label: 'commandShellPosix', icon: 'fas fa-terminal' },
-  { id: 'powershell', label: 'commandShellPowerShell', icon: 'fab fa-windows' },
+  { id: 'powershell', label: 'commandShellPowerShell', icon: 'fas fa-desktop' },
 ];
 
 const isWindows = () => /windows/i.test(navigator.userAgent);
