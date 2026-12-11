@@ -22,7 +22,8 @@
                 xmlns:acl="xalan://org.mycore.access.MCRAccessManager"
                 xmlns:embargo="xalan://org.mycore.mods.MCRMODSEmbargoUtils"
                 xmlns:escape="xalan://org.apache.commons.text.StringEscapeUtils"
-                exclude-result-prefixes="i18n mcr mods xlink acl embargo escape">
+                xmlns:store="xalan://org.mycore.externalstore.util.MCRExternalStoreXMLFunctions"
+                exclude-result-prefixes="i18n mcr mods xlink acl embargo escape store">
     <xsl:import href="xslImport:modsmeta:metadata/extended-file-browser.xsl" />
     <xsl:param name="CurrentLang" />
     <xsl:template match="/">
@@ -41,9 +42,6 @@
                     <xsl:choose>
                         <xsl:when test="$store-derivates and not($readable-store-derivates)">
                             <div id="mir-access-restricted">
-                                <h3>
-                                    <xsl:value-of select="i18n:translate('mcr.file.browser.headline')" />
-                                </h3>
                                 <div class="alert alert-warning" role="alert">
                                     <xsl:variable name="embargo-date" select="embargo:getEmbargo(mycoreobject/@ID)" />
                                     <xsl:choose>
@@ -122,7 +120,8 @@
         <xsl:value-of select="concat('{&quot;id&quot;:&quot;', $id, '&quot;,&quot;title&quot;:&quot;', escape:escapeJson(string($title)), '&quot;')" />
         <xsl:value-of select="concat(',&quot;canEdit&quot;:', acl:checkPermission($id, 'writedb'))" />
         <xsl:value-of select="concat(',&quot;canManage&quot;:', $can-manage and acl:checkPermission($id, 'writedb'))" />
-        <xsl:value-of select="concat(',&quot;canDelete&quot;:', acl:checkPermission($id, 'deletedb'), '}')" />
+        <xsl:value-of select="concat(',&quot;canDelete&quot;:', acl:checkPermission($id, 'deletedb'))" />
+        <xsl:value-of select="concat(',&quot;guestReadable&quot;:', store:isGuestReadable($id), '}')" />
         <xsl:choose>
             <xsl:when test="position() = last()">]</xsl:when>
             <xsl:otherwise>,</xsl:otherwise>

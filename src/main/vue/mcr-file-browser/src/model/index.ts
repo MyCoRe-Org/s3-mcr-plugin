@@ -57,6 +57,7 @@ export type StoreDerivate = {
   canEdit: boolean;
   canManage: boolean;
   canDelete: boolean;
+  guestReadable?: boolean;
 };
 
 export type DownloadProxy = {
@@ -78,12 +79,41 @@ export type Token = {
 }
 
 export type S3BucketSettings = {
+  protocol: string;
   endpoint: string;
-  pathStyleAccess: boolean;
-  signingRegion?: string;
+  bucket: string;
   accessKey: string;
   secretKey: string;
-  protocol: string;
-  bucket: string;
+  signingRegion?: string;
+  pathStyleAccess: boolean;
   directory?: string;
-}
+};
+
+export const newS3BucketSettings = (settings?: Partial<S3BucketSettings>): S3BucketSettings => ({
+  protocol: settings?.protocol ?? 'https',
+  endpoint: settings?.endpoint ?? '',
+  bucket: settings?.bucket ?? '',
+  accessKey: settings?.accessKey ?? '',
+  secretKey: '',
+  signingRegion: settings?.signingRegion ?? '',
+  pathStyleAccess: settings?.pathStyleAccess ?? true,
+  directory: settings?.directory ?? '',
+});
+
+export const toSettingsRequest = (settings: S3BucketSettings): Record<string, unknown> => {
+  const request: Record<string, unknown> = {
+    protocol: settings.protocol,
+    endpoint: settings.endpoint.trim(),
+    bucket: settings.bucket.trim(),
+    accessKey: settings.accessKey.trim(),
+    secretKey: settings.secretKey,
+    pathStyleAccess: settings.pathStyleAccess,
+  };
+  if (settings.signingRegion && settings.signingRegion.trim() !== '') {
+    request.signingRegion = settings.signingRegion.trim();
+  }
+  if (settings.directory && settings.directory.trim() !== '') {
+    request.directory = settings.directory.trim();
+  }
+  return request;
+};

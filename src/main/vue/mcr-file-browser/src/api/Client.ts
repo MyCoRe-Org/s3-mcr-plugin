@@ -16,7 +16,12 @@
 * along with MyCoRe.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { S3BucketSettings, Token, TokenResponse } from '@/model';
+import {
+  S3BucketSettings,
+  Token,
+  TokenResponse,
+  toSettingsRequest,
+} from '@/model';
 
 const getObjectUrl = (baseUrl: string, objectId: string) => `${baseUrl}api/v2/objects/${objectId}`;
 
@@ -26,7 +31,15 @@ const getStoreUrl = (baseUrl: string, objectId: string, derivateId: string) => (
 
 const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
 
-const getAuthorization = (token?: Token) => `${token?.tokenType} ${token?.accessToken}`;
+const getAuthorizationHeaders = (token?: Token): HeadersInit => {
+  if (!token) {
+    return {};
+  }
+
+  return {
+    Authorization: `${token.tokenType} ${token.accessToken}`,
+  };
+};
 
 export const getErrorMessage = async (response: Response): Promise<string> => {
   try {
@@ -44,9 +57,7 @@ export const deleteDerivate = (
   token?: Token,
 ) => fetch(`${getObjectUrl(baseUrl, objectId)}/derivates/${derivateId}`, {
   method: 'DELETE',
-  headers: {
-    Authorization: getAuthorization(token),
-  },
+  headers: getAuthorizationHeaders(token),
 });
 
 export const createS3Store = (
@@ -54,19 +65,50 @@ export const createS3Store = (
   objectId: string,
   bucketSettings: S3BucketSettings,
   downloadProxy: string | null,
+  title: string,
   token?: Token,
 ) => fetch(`${getObjectUrl(baseUrl, objectId)}/external`, {
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
-    Authorization: getAuthorization(token),
+    ...getAuthorizationHeaders(token),
   },
   body: JSON.stringify({
     type: 's3',
-    settings: bucketSettings,
+    settings: toSettingsRequest(bucketSettings),
     downloadProxy,
-    title: bucketSettings.bucket,
+    title,
   }),
+});
+
+export const updateStoreSettings = (
+  baseUrl: string,
+  objectId: string,
+  derivateId: string,
+  bucketSettings: S3BucketSettings,
+  token?: Token,
+) => fetch(`${getStoreUrl(baseUrl, objectId, derivateId)}/settings`, {
+  method: 'PUT',
+  headers: {
+    'Content-Type': 'application/json',
+    ...getAuthorizationHeaders(token),
+  },
+  body: JSON.stringify(toSettingsRequest(bucketSettings)),
+});
+
+export const updateDownloadProxy = (
+  baseUrl: string,
+  objectId: string,
+  derivateId: string,
+  downloadProxy: string | null,
+  token?: Token,
+) => fetch(`${getStoreUrl(baseUrl, objectId, derivateId)}/download-proxy`, {
+  method: 'PUT',
+  headers: {
+    'Content-Type': 'application/json',
+    ...getAuthorizationHeaders(token),
+  },
+  body: JSON.stringify({ id: downloadProxy }),
 });
 
 export const getStore = (
@@ -77,7 +119,7 @@ export const getStore = (
 ) => fetch(getStoreUrl(baseUrl, objectId, derivateId), {
   headers: {
     Accept: 'application/json',
-    Authorization: getAuthorization(token),
+    ...getAuthorizationHeaders(token),
   },
 });
 
@@ -89,7 +131,7 @@ export const getStoreSettings = (
 ) => fetch(`${getStoreUrl(baseUrl, objectId, derivateId)}/settings`, {
   headers: {
     Accept: 'application/json',
-    Authorization: getAuthorization(token),
+    ...getAuthorizationHeaders(token),
   },
 });
 
@@ -99,7 +141,7 @@ export const getDownloadProxies = (
 ) => fetch(`${baseUrl}api/v2/external/download-proxies`, {
   headers: {
     Accept: 'application/json',
-    Authorization: getAuthorization(token),
+    ...getAuthorizationHeaders(token),
   },
 });
 
@@ -110,10 +152,34 @@ export const getDownloadToken = (
   path: string,
   token?: Token,
 ) => fetch(`${getStoreUrl(baseUrl, objectId, derivateId)}/download-url/${encodePath(path)}`, {
-  headers: {
-    Authorization: getAuthorization(token),
-  },
+  headers: getAuthorizationHeaders(token),
 });
+
+export const getContentsUrl = (
+  baseUrl: string,
+  objectId: string,
+  derivateId: string,
+  path: string,
+) => `${getStoreUrl(baseUrl, objectId, derivateId)}/contents/${encodePath(path)}`;
+
+export type CommandShell = 'posix' | 'powershell';
+
+const quoteShell = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+
+const quotePowerShell = (value: string) => `'${value.replace(/'/g, "''")}'`;
+
+export const getCurlCommand = (
+  url: string,
+  fileName: string,
+  followRedirect: boolean,
+  shell: CommandShell = 'posix',
+) => {
+  const quote = shell === 'powershell' ? quotePowerShell : quoteShell;
+  return [shell === 'powershell' ? 'curl.exe' : 'curl', followRedirect ? '-L' : null, '-C', '-', '-o',
+    quote(fileName), quote(url)]
+    .filter((part) => part !== null)
+    .join(' ');
+};
 
 export const listDirectory = (
   baseUrl: string,
@@ -127,7 +193,7 @@ export const listDirectory = (
   return fetch(url, {
     headers: {
       Accept: 'application/json',
-      Authorization: getAuthorization(token),
+      ...getAuthorizationHeaders(token),
     },
   });
 };

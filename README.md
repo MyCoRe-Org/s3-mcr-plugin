@@ -127,6 +127,14 @@ Only response headers describing the file are forwarded (`Content-Type`, `Conten
 headers like `Strict-Transport-Security` or `Set-Cookie` for the application.
 Redirects of a store are not forwarded, the proxy servlet answers them with `502 Bad Gateway`.
 
+Downloads with tools like curl have no session of the application.
+A bot protection in front of the application, such as the
+[MyCoRe WAF plugin](https://github.com/MyCoRe-Org/mycore-waf-plugin), has to let the path of the proxy servlet pass,
+otherwise these downloads receive its challenge page instead of the file:
+```
+MCR.WAF.AllowedPaths=%MCR.WAF.AllowedPaths%,/esp/.*
+```
+
 ### Restrict endpoints
 When a store is created or its settings are replaced, the application connects to the given endpoint.
 The endpoints of S3 stores can be restricted, so that the application does not connect to other hosts, e.g. in the
@@ -271,6 +279,20 @@ curl does not send credentials to the host of the presigned url when following t
 With the download proxy `internal`, the redirect stays on the host of the application and curl sends the credentials
 again, but the proxy servlet does not forward them.
 Do not use `--location-trusted`, a presigned url is rejected if credentials are sent in addition.
+
+### Download large files
+Large files are best downloaded with curl, which resumes an interrupted download with `-C -`.
+When downloading a file of 1 GB or more, the file browser recommends such a command.
+Files that a guest can read are requested by their path, the command stays valid and can be repeated:
+```
+curl -L -C - -o file.zip "$STORE/contents/dir/file.zip"
+```
+For other files, the command contains the download url, which is only valid as configured by
+`MCR.ExternalStore.DownloadUrl.Validity` and has to be copied again afterwards.
+Scripts with credentials can always request the path, every request gets a new download url:
+```
+curl -L -u user -C - -o file.zip "$STORE/contents/dir/file.zip"
+```
 
 ### Limitations
 Paths are addressed by path segments.

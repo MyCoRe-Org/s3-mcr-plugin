@@ -17,164 +17,177 @@
 -->
 
 <template>
-  <div id="app">
-    <!-- Loading bar -->
-    <div class="mb-3" v-if="!loaded">
-      <b-spinner label="Spinning"></b-spinner>
+  <div id="app" class="mcr-file-browser">
+    <div v-if="!loaded" class="text-center my-3">
+      <b-spinner :label="i18n.loading"></b-spinner>
     </div>
-    <!-- Normal viewer-->
-    <div class="mb-3" v-else-if="storeDerivates.length > 0">
-      <h3> {{ i18n.headline }}</h3>
-      <div class="card">
-        <div class="card-header">
-          <div class="row">
-            <div class="col">
-              <select v-if="storeDerivates.length > 1" class="form-control" v-model="current">
-                <option v-for="derivate in storeDerivates" :value="derivate" :key="derivate.id">
-                  {{ derivate.title }}
-                </option>
-              </select>
-              <span v-else class="title">{{ storeDerivates[0].title }}</span>
-            </div>
-            <div class="col-auto options" v-if="hasActions">
-              <b-dropdown variant="link"
-                          toggle-class="text-decoration-none">
+    <template v-else>
+      <div v-for="derivate in storeDerivates" :key="derivate.id" class="file_box">
+        <div class="row header">
+          <div class="col-12">
+            <div class="headline">
+              <div class="title">
+                <a
+                  href="#"
+                  class="btn btn-primary btn-sm file_toggle dropdown-toggle"
+                  :aria-controls="`mcr-fb-${derivate.id}-files`"
+                  :aria-expanded="collapsed[derivate.id] ? 'false' : 'true'"
+                  v-on:click.prevent="toggle(derivate)">
+                  <span>{{ derivate.title }}</span>
+                </a>
+              </div>
+              <b-dropdown
+                v-if="hasActions(derivate)"
+                class="float-right options"
+                variant="secondary"
+                right>
                 <template #button-content>
-                  <span class="fas fa-cog"></span><span> Aktionen</span>
+                  <i class="fas fa-cog" aria-hidden="true" /> {{ i18n.actions }}
                 </template>
-                <b-dropdown-item v-if="canCreate" v-on:click="openCreate">
-                  {{ i18n.addBucket }}
+                <b-dropdown-item
+                  v-if="canCreate && !createActionInjected"
+                  v-on:click="openDialog(derivate, 'mcr-fb-create')">
+                  {{ i18n.addStore }}
                 </b-dropdown-item>
-                <b-dropdown-item v-if="current.canManage" v-on:click="openInfo">
-                  {{ i18n.displayInfo }}
+                <b-dropdown-item
+                  v-if="derivate.canManage"
+                  v-on:click="openDialog(derivate, 'mcr-fb-settings')">
+                  {{ i18n.settings }}
                 </b-dropdown-item>
-                <b-dropdown-item v-if="current.canEdit"
-                  :href="baseUrl + 'editor/editor-derivate.xed?derivateid=' + current.id">
+                <b-dropdown-item
+                  v-if="derivate.canEdit"
+                  :href="`${baseUrl}editor/editor-derivate.xed?derivateid=${derivate.id}`">
                   {{ i18n.manageDerivate }}
                 </b-dropdown-item>
-                <b-dropdown-item v-b-modal.modal-2 v-if="current.canDelete">
+                <b-dropdown-item
+                  v-if="derivate.canDelete"
+                  v-on:click="openDialog(derivate, 'mcr-fb-delete')">
                   {{ i18n.deleteBucket }}
                 </b-dropdown-item>
               </b-dropdown>
+              <div class="clearfix" />
             </div>
           </div>
         </div>
-        <div class="card-body p-0">
-          <b-alert :show="indexStatus === 'PENDING'" variant="info" class="m-2">
-            {{ i18n.indexPending }}
+        <div
+          v-show="!collapsed[derivate.id]"
+          :id="`mcr-fb-${derivate.id}-files`"
+          class="file_box_files">
+          <b-alert :show="indexStatuses[derivate.id] === 'PENDING'" variant="info" class="m-2">
+            <b-spinner small class="mr-2" />{{ i18n.indexPending }}
           </b-alert>
-          <b-alert :show="indexStatus === 'FAILED'" variant="danger" class="m-2">
+          <b-alert :show="indexStatuses[derivate.id] === 'FAILED'" variant="danger" class="m-2">
             {{ i18n.indexFailed }}
           </b-alert>
-          <file-browser-derivate :key="current.id"
-                                 :base-url="baseUrl"
-                                 :object-id="objectId"
-                                 :derivate-id="current.id"
-                                 :token="token"
-                                 :title="current.title"
-          />
+          <file-browser-derivate
+            :key="`${derivate.id}-${reloadKeys[derivate.id] || 0}`"
+            :base-url="baseUrl"
+            :object-id="objectId"
+            :derivate-id="derivate.id"
+            :guest-readable="derivate.guestReadable === true"
+            :token="authToken" />
         </div>
       </div>
-    </div>
-    <!-- creation dialog, without viewer -->
-    <div v-else-if="canCreate">
-      <h3>{{ i18n.headline }}</h3>
-      <div class="jumbotron text-center">
-        <a href="#" v-on:click.prevent="openCreate">{{ i18n.addBucket }}</a>
+      <div
+        v-if="storeDerivates.length === 0 && canCreate && !createActionInjected"
+        class="text-center text-muted my-3">
+        <p>{{ i18n.noStores }}</p>
+        <b-button variant="primary" size="sm" v-b-modal.mcr-fb-create>
+          <i class="fas fa-plus mr-1" aria-hidden="true" />{{ i18n.addStore }}
+        </b-button>
       </div>
-    </div>
+    </template>
 
-    <b-modal id="modal-3" :title="i18n.displayInfo" hide-footer hide-backdrop>
-      <b-alert :show="infoErrorMessage !== null" variant="danger">
-        {{ infoErrorMessage }}
+    <store-create-dialog
+      v-if="canCreate"
+      modal-id="mcr-fb-create"
+      :base-url="baseUrl"
+      :object-id="objectId"
+      :token="authToken"
+      v-on:created="reload" />
+
+    <store-settings-dialog
+      v-if="current !== null && current.canManage"
+      :key="`settings-${current.id}`"
+      modal-id="mcr-fb-settings"
+      :base-url="baseUrl"
+      :object-id="objectId"
+      :derivate-id="current.id"
+      :title="current.title"
+      :token="authToken" />
+
+    <b-modal
+      v-if="current !== null && current.canDelete"
+      id="mcr-fb-delete"
+      :title="i18n.deleteBucket"
+      :busy="deleting"
+      ok-variant="danger"
+      :ok-title="i18n.deleteBucket"
+      :cancel-title="i18n.cancel"
+      v-on:show="deleteErrorMessage = null"
+      v-on:ok.prevent="removeBucket">
+      <b-alert :show="deleteErrorMessage !== null" variant="danger">
+        {{ i18n.deleteBucketError }} {{ deleteErrorMessage }}
       </b-alert>
-      <dl v-for="(value, name) in settings" :key="name">
-        <dt>{{ i18n[name] || name }}</dt>
-        <dd>{{ value }}</dd>
-      </dl>
-      <dl v-if="downloadProxy">
-        <dt>{{ i18n.downloadProxy }}</dt>
-        <dd>{{ downloadProxy }}</dd>
-      </dl>
-    </b-modal>
-
-    <b-modal id="modal-1" :title="i18n.addBucket" hide-footer hide-backdrop>
-      <new-s3-file-system-form v-on:saveBucket="saveBucket" :download-proxies="downloadProxies">
-        <b-alert v-model="showAddBucketError" dismissible variant="danger">
-          {{ i18n.addBucketError }}
-          {{ addBucketErrorMessage }}
-        </b-alert>
-      </new-s3-file-system-form>
-    </b-modal>
-
-    <b-modal id="modal-2" :title="i18n.deleteBucket" hide-footer hide-backdrop>
-      <b-alert v-model="showDeleteBucketError" dismissible variant="danger">
-        {{ i18n.deleteBucketError }}
-        {{ deleteErrorMessage }}
-      </b-alert>
-      <p>{{ i18n.deleteBucketModal }}</p>
-      <b-button v-if="current" variant="danger" v-on:click="removeBucket(current)">
-        {{ i18n.deleteBucket }}
-      </b-button>
+      <p class="mb-0">{{ i18n.deleteBucketModal }}</p>
+      <p class="font-weight-bold mb-0">{{ current.title }}</p>
     </b-modal>
   </div>
 </template>
 
 <script lang="ts">
 import { Component, Prop, Vue } from 'vue-property-decorator';
-import FileBrowserDerivate from '@/components/FileBrowserDerivate.vue';
-import NewS3FileSystemForm from '@/components/NewS3FileSystemForm.vue';
 import {
-  BNavItem,
-  BSpinner,
-  ModalPlugin,
-  AlertPlugin,
+  BAlert,
+  BButton,
   BDropdown,
   BDropdownItem,
-  BButton,
+  BModal,
+  BSpinner,
+  VBModal,
 } from 'bootstrap-vue';
+import FileBrowserDerivate from '@/components/FileBrowserDerivate.vue';
+import StoreCreateDialog from '@/components/StoreCreateDialog.vue';
+import StoreSettingsDialog from '@/components/StoreSettingsDialog.vue';
 import I18n from '@/i18n';
 import {
-  DownloadProxy,
   IndexStatus,
-  S3BucketSettings,
   StoreDerivate,
   StoreInfo,
   Token,
 } from '@/model';
 import {
-  createS3Store,
   deleteDerivate,
-  getDownloadProxies,
   getErrorMessage,
   getStore,
-  getStoreSettings,
   loadToken,
 } from '@/api/Client';
 
-Vue.use(ModalPlugin);
-Vue.use(AlertPlugin);
+const INDEX_POLL_INTERVAL = 5000;
+
+const INDEX_POLL_MAX_INTERVAL = 60000;
 
 @Component({
   components: {
-    NewS3FileSystemForm,
-    FileBrowserDerivate,
-    BSpinner,
-    BNavItem,
+    BAlert,
+    BButton,
     BDropdown,
     BDropdownItem,
-    BButton,
+    BModal,
+    BSpinner,
+    FileBrowserDerivate,
+    StoreCreateDialog,
+    StoreSettingsDialog,
+  },
+  directives: {
+    'b-modal': VBModal,
   },
 })
 export default class FileBrowser extends Vue {
-  @Prop({
-    default: 'http://localhost:8291/mir/',
-  })
+  @Prop({ default: 'http://localhost:8291/mir/' })
   baseUrl!: string;
 
-  @Prop({
-    default: 'mir_mods_00000005',
-  })
+  @Prop({ default: 'mir_mods_00000005' })
   objectId!: string;
 
   @Prop({
@@ -182,10 +195,7 @@ export default class FileBrowser extends Vue {
   })
   stores!: string;
 
-  @Prop({
-    type: Boolean,
-    default: false,
-  })
+  @Prop({ type: Boolean, default: false })
   canCreate!: boolean;
 
   storeDerivates: StoreDerivate[] = [];
@@ -194,173 +204,194 @@ export default class FileBrowser extends Vue {
 
   indexStatuses: Record<string, IndexStatus> = {};
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  settings: Record<string, any> = {};
-
-  downloadProxy: string | null = null;
-
-  infoErrorMessage: string | null = null;
-
-  showAddBucketError = false;
-
-  showDeleteBucketError = false;
-
-  deleteErrorMessage = '';
-
-  addBucketErrorMessage = '';
-
-  downloadProxies: string[] = [];
-
-  token?: Token;
+  token: Token | null = null;
 
   loaded = false;
 
+  deleting = false;
+
+  deleteErrorMessage: string | null = null;
+
+  reloadKeys: Record<string, number> = {};
+
+  collapsed: Record<string, boolean> = {};
+
+  createActionInjected = false;
+
+  createActionItem: HTMLElement | null = null;
+
+  pollTimer: number | null = null;
+
+  pollFailures = 0;
+
+  destroyed = false;
+
   i18n: Record<string, string> = {
-    addBucketError: '',
-    addBucket: '',
+    loading: '',
+    actions: '',
+    addStore: '',
+    settings: '',
+    manageDerivate: '',
     deleteBucket: '',
     deleteBucketError: '',
     deleteBucketModal: '',
-    headline: '',
-    displayInfo: '',
-    manageDerivate: '',
     indexPending: '',
     indexFailed: '',
-    endpoint: '',
-    bucket: '',
-    accessKey: '',
-    pathStyleAccess: '',
-    directory: '',
-    protocol: '',
-    downloadProxy: '',
+    noStores: '',
+    cancel: '',
   };
 
-  get indexStatus(): IndexStatus | null {
-    return this.current === null ? null : this.indexStatuses[this.current.id] ?? null;
+  get authToken(): Token | undefined {
+    return this.token ?? undefined;
   }
 
-  get hasActions(): boolean {
-    if (this.canCreate) {
-      return true;
+  hasActions(derivate: StoreDerivate): boolean {
+    return (this.canCreate && !this.createActionInjected)
+      || derivate.canEdit || derivate.canManage || derivate.canDelete;
+  }
+
+  injectCreateAction(): void {
+    const anchor = document.querySelector('li.mir-action-item-add-derivate')
+      ?? document.querySelector('li.mir-action-item:last-of-type');
+    if (!this.canCreate || anchor === null || anchor.parentElement === null) {
+      return;
     }
-    const { current } = this;
-    return current !== null && (current.canEdit || current.canManage || current.canDelete);
+    const item = document.createElement('li');
+    item.className = 'mir-action-item mir-action-item-add-external-store';
+    const link = document.createElement('a');
+    link.className = 'dropdown-item';
+    link.href = '#';
+    link.textContent = this.i18n.addStore;
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      this.$root.$emit('bv::show::modal', 'mcr-fb-create');
+    });
+    item.appendChild(link);
+    anchor.parentElement.insertBefore(item, anchor.nextSibling);
+    this.createActionItem = item;
+    this.createActionInjected = true;
+  }
+
+  toggle(derivate: StoreDerivate): void {
+    this.$set(this.collapsed, derivate.id, !this.collapsed[derivate.id]);
+  }
+
+  async openDialog(derivate: StoreDerivate, modalId: string): Promise<void> {
+    this.current = derivate;
+    await this.$nextTick();
+    this.$root.$emit('bv::show::modal', modalId);
   }
 
   async created(): Promise<void> {
     await I18n.loadToObject(this.i18n);
-    this.token = await loadToken(this.baseUrl);
+    this.token = await loadToken(this.baseUrl) ?? null;
     const derivates: StoreDerivate[] = JSON.parse(this.stores || '[]');
     const responses = await Promise.all(derivates
-      .map((derivate) => getStore(this.baseUrl, this.objectId, derivate.id, this.token)));
+      .map((derivate) => getStore(this.baseUrl, this.objectId, derivate.id, this.authToken)));
     const indexStatuses: Record<string, IndexStatus> = {};
     await Promise.all(responses.map(async (response, i) => {
       if (response.ok) {
         const store: StoreInfo = await response.json();
         indexStatuses[derivates[i].id] = store.indexStatus;
-      } else if (response.status !== 404) {
-        console.error('Error while loading store', derivates[i].id);
       }
     }));
     this.indexStatuses = indexStatuses;
     this.storeDerivates = derivates.filter((derivate, i) => responses[i].status !== 404);
-    if (this.storeDerivates.length > 0) {
-      [this.current] = this.storeDerivates;
-    }
+    this.current = this.storeDerivates.length > 0 ? this.storeDerivates[0] : null;
+    this.injectCreateAction();
     this.loaded = true;
+    this.schedulePoll();
   }
 
-  async openInfo(): Promise<void> {
-    if (this.current === null) {
+  beforeDestroy(): void {
+    this.destroyed = true;
+    this.createActionItem?.remove();
+    if (this.pollTimer !== null) {
+      window.clearTimeout(this.pollTimer);
+    }
+  }
+
+  schedulePoll(): void {
+    const pending = Object.keys(this.indexStatuses)
+      .filter((id) => this.indexStatuses[id] === IndexStatus.PENDING);
+    if (this.destroyed || pending.length === 0) {
       return;
     }
-    this.infoErrorMessage = null;
-    this.settings = {};
-    this.downloadProxy = null;
-    const { id } = this.current;
-    const settingsResponse = await getStoreSettings(this.baseUrl, this.objectId, id, this.token);
-    const storeResponse = await getStore(this.baseUrl, this.objectId, id, this.token);
-    if (settingsResponse.ok && storeResponse.ok) {
-      this.settings = await settingsResponse.json();
-      const store: StoreInfo = await storeResponse.json();
-      this.downloadProxy = store.downloadProxy;
-    } else {
-      const failed = settingsResponse.ok ? storeResponse : settingsResponse;
-      this.infoErrorMessage = await getErrorMessage(failed);
-    }
-    this.$bvModal.show('modal-3');
-  }
-
-  async openCreate(): Promise<void> {
-    this.showAddBucketError = false;
-    this.downloadProxies = await this.loadDownloadProxies();
-    this.$bvModal.show('modal-1');
-  }
-
-  async loadDownloadProxies(): Promise<string[]> {
-    const response = await getDownloadProxies(this.baseUrl, this.token);
-    if (!response.ok) {
-      console.error('Error while loading download proxies');
-      return [];
-    }
-    const proxies: DownloadProxy[] = await response.json();
-    return proxies.map((proxy) => proxy.id);
-  }
-
-  async removeBucket(derivate: StoreDerivate): Promise<void> {
-    this.showDeleteBucketError = false;
-    try {
-      const resp = await deleteDerivate(this.baseUrl, this.objectId, derivate.id, this.token);
-      if (resp.ok) {
-        window.location.reload();
-      } else {
-        this.showDeleteBucketError = true;
-        this.deleteErrorMessage = await getErrorMessage(resp);
+    const delay = Math.min(INDEX_POLL_INTERVAL * 2 ** this.pollFailures, INDEX_POLL_MAX_INTERVAL);
+    this.pollTimer = window.setTimeout(async () => {
+      try {
+        await this.pollIndexStatuses(pending);
+      } catch (e) {
+        this.pollFailures += 1;
+      } finally {
+        this.schedulePoll();
       }
-    } catch (e) {
-      this.showDeleteBucketError = true;
-      this.deleteErrorMessage = 'Error while removing bucket';
-    }
+    }, delay);
   }
 
-  async saveBucket(bucketSettings: S3BucketSettings, downloadProxy: string | null): Promise<void> {
-    this.showAddBucketError = false;
+  async pollIndexStatuses(pending: string[]): Promise<void> {
+    const responses = await Promise.all(pending
+      .map((id) => getStore(this.baseUrl, this.objectId, id, this.authToken)));
+    let failed = false;
+    await Promise.all(responses.map(async (response, i) => {
+      if (response.status === 404) {
+        this.$delete(this.indexStatuses, pending[i]);
+      } else if (!response.ok) {
+        failed = true;
+      } else {
+        const store: StoreInfo = await response.json();
+        if (store.indexStatus !== IndexStatus.PENDING) {
+          this.$set(this.indexStatuses, pending[i], store.indexStatus);
+          this.$set(this.reloadKeys, pending[i], (this.reloadKeys[pending[i]] ?? 0) + 1);
+        }
+      }
+    }));
+    this.pollFailures = failed ? this.pollFailures + 1 : 0;
+  }
+
+  reload(): void {
+    window.location.reload();
+  }
+
+  async removeBucket(): Promise<void> {
+    if (this.current === null || this.deleting) {
+      return;
+    }
+    this.deleting = true;
+    this.deleteErrorMessage = null;
     try {
-      const resp = await createS3Store(
+      const response = await deleteDerivate(
         this.baseUrl,
         this.objectId,
-        bucketSettings,
-        downloadProxy,
-        this.token,
+        this.current.id,
+        this.authToken,
       );
-      if (resp.ok) {
-        window.location.reload();
+      if (response.ok) {
+        this.reload();
       } else {
-        this.showAddBucketError = true;
-        this.addBucketErrorMessage = await getErrorMessage(resp);
+        this.deleteErrorMessage = await getErrorMessage(response);
       }
     } catch (e) {
-      this.showAddBucketError = true;
-      this.addBucketErrorMessage = 'Error while saving bucket';
+      this.deleteErrorMessage = String(e);
+    } finally {
+      this.deleting = false;
     }
   }
 }
 </script>
+
 <style scoped>
-.options button * {
-  color: #2c3e50;
-  font-size: 12px;
+.mcr-file-browser .card-header .custom-select {
+  max-width: 100%;
+}
+</style>
+
+<style>
+[id^="mcr-fb-"][id$="___BV_modal_backdrop_"] {
+  opacity: 0.5;
 }
 
-.jumbotron {
-  padding: 1.25rem;
-  border: 1px solid rgba(0,0,0,0.125);
-}
-
-.card-header span.title {
-  display: flex;
-  align-items: center;
-  justify-content: left;
-  height: 100%;
+.mcr-file-browser .b-dropdown .dropdown-menu:focus {
+  outline: none;
 }
 </style>

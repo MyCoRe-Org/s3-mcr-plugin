@@ -20,4 +20,12 @@ module.exports = {
     'vuejs-accessibility/anchor-has-content': 'off',
     'no-param-reassign': 'off',
   },
+  overrides: [
+    {
+      files: ['tests/**/*.spec.ts'],
+      env: {
+        jest: true,
+      },
+    },
+  ],
 };
