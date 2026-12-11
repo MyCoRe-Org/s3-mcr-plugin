@@ -331,4 +331,8 @@ export default class FileBrowser extends Vue {
 [id^="mcr-fb-"][id$="___BV_modal_backdrop_"] {
   opacity: 0.5;
 }
+
+.mcr-file-browser .b-dropdown .dropdown-menu:focus {
+  outline: none;
+}
 </style>
