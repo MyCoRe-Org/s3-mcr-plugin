@@ -103,9 +103,21 @@ Alternatively, the path can also be adapted.
 MCR.ExternalStore.ProxyServlet.Disabled=false
 MCR.ExternalStore.ProxyServlet.Url=%MCR.baseurl%/esp
 ```
-The proxy servlet only forwards downloads handed out by the REST API: `GET` requests for a downloadable file of a store
-that uses `internal`, with the query of the download url.
+By default, the REST API hands out urls of the proxy servlet with the query of the presigned url.
+The query contains the access key and the signature of the store, but not the secret key.
+Optionally, the REST API hands out a short-lived token for the file instead:
+```
+MCR.ExternalStore.ProxyServlet.DownloadToken=true
+```
+The token is signed with the JSON Web Token secret of the application and valid as long as a download url.
+The presigned url is created by the proxy servlet and never leaves the server, so the endpoint, the bucket, the access
+key and the signature of the store are not handed out.
+Urls handed out before the setting is changed stop working.
+The proxy servlet only forwards `GET` requests for a downloadable file of a store that uses `internal`, with the query
+of its download url or a valid token for this file.
 Other requests are rejected, so the servlet cannot be used to reach other resources of an endpoint.
+Further download proxies and stores without download proxy get the presigned url, because it is forwarded to or
+requested from the endpoint.
 The headers `Authorization` and `Cookie` are not forwarded, credentials for the application do not reach the store.
 The ip address of the client is not forwarded either, there is no `X-Forwarded-For` header.
 Files are served as sandboxed attachments (`Content-Disposition: attachment`, `Content-Security-Policy: sandbox`,

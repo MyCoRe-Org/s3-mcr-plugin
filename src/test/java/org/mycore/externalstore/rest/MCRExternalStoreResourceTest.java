@@ -18,6 +18,7 @@
 package org.mycore.externalstore.rest;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -36,6 +37,7 @@ import java.util.function.Supplier;
 import org.junit.Before;
 import org.junit.Test;
 import org.mycore.common.MCRStoreTestCase;
+import org.mycore.common.config.MCRConfiguration2;
 import org.mycore.datamodel.metadata.MCRMetaLinkID;
 import org.mycore.datamodel.metadata.MCRMetadataManager;
 import org.mycore.datamodel.metadata.MCRObjectID;
@@ -50,6 +52,7 @@ import org.mycore.externalstore.index.MCRExternalStoreInfoIndexManager;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo.FileFlag;
 import org.mycore.externalstore.model.MCRExternalStoreIndexStatus;
+import org.mycore.externalstore.proxy.MCRExternalStoreDownloadToken;
 import org.mycore.externalstore.rest.dto.MCRCreateStoreDto;
 import org.mycore.externalstore.rest.dto.MCRDownloadProxyDto;
 import org.mycore.externalstore.rest.dto.MCRExternalStoreFileInfoDto;
@@ -70,6 +73,8 @@ import jakarta.ws.rs.core.UriBuilder;
 import jakarta.ws.rs.core.UriInfo;
 
 public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
+
+    private static final String DOWNLOAD_TOKEN = "MCR.ExternalStore.ProxyServlet.DownloadToken";
 
     private static final String STORE_TYPE = MCRExternalStoreTestUtils.STORE_TYPE;
 
@@ -98,6 +103,7 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
         super.setUp();
         MCRExternalStoreTestProvider.clearFiles();
         MCRExternalStoreTestAccess.reset();
+        MCRExternalStoreTestUtils.initJWTSecret();
         MCRExternalStoreTestUtils.createStoreTypeCategory();
         objectId = MCRExternalStoreTestUtils.createObject();
         derivateId = createStore(null);
@@ -264,8 +270,21 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
     public void testGetDownloadUrl_internalDownloadProxy() throws Exception {
         final MCRObjectID storeId = createStore(MCRExternalStoreDownloadProxies.INTERNAL);
         addFiles(storeId);
-        assertEquals(MCRExternalStoreTestUtils.PROXY_SERVLET_URL + "/" + storeId + "/dir/file.txt",
-            getDownloadUrlWithoutQuery(storeId));
+        assertEquals(MCRExternalStoreTestUtils.PROXY_SERVLET_URL + "/" + storeId + "/dir/file.txt"
+            + MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY, createResource(storeId).getDownloadUrl(FILE_PATH).url());
+    }
+
+    @Test
+    public void testGetDownloadUrl_internalDownloadProxyWithDownloadToken() throws Exception {
+        MCRConfiguration2.set(DOWNLOAD_TOKEN, "true");
+        final MCRObjectID storeId = createStore(MCRExternalStoreDownloadProxies.INTERNAL);
+        addFiles(storeId);
+        final String url = createResource(storeId).getDownloadUrl(FILE_PATH).url();
+        final String prefix = MCRExternalStoreTestUtils.PROXY_SERVLET_URL + "/" + storeId + "/dir/file.txt?token=";
+        assertTrue(url.startsWith(prefix));
+        final String token = url.substring(prefix.length());
+        assertTrue(MCRExternalStoreDownloadToken.isValid(token, storeId, "dir/file.txt"));
+        assertFalse(url.contains(MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY.substring(1)));
     }
 
     @Test
@@ -278,6 +297,11 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
         assertEquals(MCRExternalStoreTestUtils.PROXY_SERVLET_URL + "/" + storeId + "/dir/a%20b%3F.txt"
             + MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY,
             createResource(storeId).getDownloadUrl("/dir/a b?.txt").url());
+        MCRConfiguration2.set(DOWNLOAD_TOKEN, "true");
+        final String url = createResource(storeId).getDownloadUrl("/dir/a b?.txt").url();
+        final String prefix = MCRExternalStoreTestUtils.PROXY_SERVLET_URL + "/" + storeId + "/dir/a%20b%3F.txt?token=";
+        assertTrue(url.startsWith(prefix));
+        assertTrue(MCRExternalStoreDownloadToken.isValid(url.substring(prefix.length()), storeId, "dir/a b?.txt"));
     }
 
     @Test

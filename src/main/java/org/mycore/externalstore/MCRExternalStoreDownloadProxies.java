@@ -28,6 +28,7 @@ import java.util.stream.Collectors;
 
 import org.mycore.common.config.MCRConfiguration2;
 import org.mycore.datamodel.metadata.MCRObjectID;
+import org.mycore.externalstore.proxy.MCRExternalStoreDownloadToken;
 
 /**
  * Provides the download proxies configured by the application, a store can only use one of them.
@@ -91,8 +92,9 @@ public final class MCRExternalStoreDownloadProxies {
     /**
      * Returns the download url of a file routed through a download proxy.
      * <p>
-     * The proxy servlet gets the path of the file in the store, so it can check that the file may be downloaded.
-     * Further proxies get the path of the download url, which they forward to the endpoint of the store.
+     * The proxy servlet gets the path of the file in the store and a download token, see
+     * {@link #getInternalDownloadUrl(MCRObjectID, String)}, or the query of the download url. Further proxies get the
+     * path and query of the download url, which they forward to the endpoint of the store.
      *
      * @param id id of the download proxy
      * @param derivateId derivate id of the store
@@ -105,10 +107,38 @@ public final class MCRExternalStoreDownloadProxies {
             return Optional.empty();
         }
         if (INTERNAL.equals(id)) {
+            if (isDownloadTokenEnabled()) {
+                return getInternalDownloadUrl(derivateId, path);
+            }
             return getServletUrl().map(url -> url + "/" + derivateId + "/" + encodePath(path) + getQuery(downloadUrl));
         }
         return MCRConfiguration2.getString(PROPERTY_PREFIX + id + URL_SUFFIX)
             .map(url -> getProxyDownloadUrl(url, downloadUrl));
+    }
+
+    /**
+     * Checks if the proxy servlet gets download tokens instead of the query of the download urls.
+     *
+     * @return true if download tokens are enabled
+     */
+    public static boolean isDownloadTokenEnabled() {
+        return MCRConfiguration2.getBoolean(SERVLET_PREFIX + "DownloadToken").orElse(false);
+    }
+
+    /**
+     * Returns the download url of a file routed through the proxy servlet with a download token.
+     * <p>
+     * The url carries a short-lived token for the file instead of the signed download url of the store, so neither
+     * the endpoint nor the credentials or signature of the store are handed out.
+     *
+     * @param derivateId derivate id of the store
+     * @param path path of the file in the store
+     * @return download url routed through the proxy servlet or empty if the proxy servlet is not available
+     */
+    public static Optional<String> getInternalDownloadUrl(MCRObjectID derivateId, String path) {
+        return getServletUrl().map(url -> url + "/" + derivateId + "/" + encodePath(path) + "?"
+            + MCRExternalStoreDownloadToken.PARAMETER + "=" + MCRExternalStoreDownloadToken.create(derivateId, path,
+                MCRExternalStoreConstants.DOWNLOAD_URL_VALIDITY));
     }
 
     /**
