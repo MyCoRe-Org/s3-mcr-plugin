@@ -20,9 +20,6 @@ package org.mycore.externalstore.s3;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.MalformedURLException;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.NoSuchFileException;
@@ -186,17 +183,6 @@ public class MCRExternalStoreS3Provider implements MCRExternalStoreProvider {
             throw new MCRExternalStoreUnavailableException("Endpoint is not reachable: " + settings.endpoint(),
                 sdkClientException);
         }
-    }
-
-    @Override
-    public URL getEndpointUrl() throws MalformedURLException, URISyntaxException {
-        String url;
-        if (settings.pathStyleAccess()) {
-            url = settings.protocol() + "://" + settings.endpoint();
-        } else {
-            url = settings.protocol() + "://" + settings.bucket() + "." + settings.endpoint();
-        }
-        return new URI(url).toURL();
     }
 
     /**

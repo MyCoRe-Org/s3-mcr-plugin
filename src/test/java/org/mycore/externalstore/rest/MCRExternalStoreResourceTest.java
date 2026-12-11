@@ -269,6 +269,24 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
     }
 
     @Test
+    public void testGetDownloadUrl_internalDownloadProxyEncodesPath() throws Exception {
+        final MCRObjectID storeId = createStore(MCRExternalStoreDownloadProxies.INTERNAL);
+        final MCRExternalStoreFileInfo file = new MCRExternalStoreFileInfo.Builder("a b?.txt", "dir").size(10L)
+            .checksum(CHECKSUM).lastModified(new Date()).build();
+        MCRExternalStoreInfoIndexManager.getInfoIndex().addFileInfos(storeId, List.of(file));
+        MCRExternalStoreTestProvider.putFile("dir/a b?.txt", file);
+        assertEquals(MCRExternalStoreTestUtils.PROXY_SERVLET_URL + "/" + storeId + "/dir/a%20b%3F.txt"
+            + MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY,
+            createResource(storeId).getDownloadUrl("/dir/a b?.txt").url());
+    }
+
+    @Test
+    public void testGetStore_legacy() throws Exception {
+        final MCRObjectID legacyId = MCRExternalStoreTestUtils.createLegacyStore(objectId, getSettings());
+        assertEquals(STORE_TYPE, createResource(legacyId).getStore().type());
+    }
+
+    @Test
     public void testGetDownloadUrl_legacyCustomDownloadProxy() throws Exception {
         final MCRObjectID legacyId = MCRExternalStoreTestUtils.createLegacyStore(objectId,
             Map.of(MCRExternalStoreTestProvider.BUCKET, "bucket", MCRExternalStore.USE_DOWNLOAD_PROXY, "true",

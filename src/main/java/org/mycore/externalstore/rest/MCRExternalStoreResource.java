@@ -27,7 +27,6 @@ import static org.mycore.restapi.v2.MCRRestAuthorizationFilter.PARAM_MCRID;
 import java.net.URI;
 import java.net.URL;
 import java.util.List;
-import java.util.Locale;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -345,18 +344,14 @@ public class MCRExternalStoreResource {
             return downloadUrl.toString();
         }
         if (MCRExternalStoreDownloadProxies.CUSTOM.equals(downloadProxy)) {
-            return createProxyDownloadUrl(store.getCustomDownloadProxyUrl(), downloadUrl);
+            return MCRExternalStoreDownloadProxies.getProxyDownloadUrl(store.getCustomDownloadProxyUrl(),
+                downloadUrl);
         }
-        return MCRExternalStoreDownloadProxies.getUrl(downloadProxy, derivateId)
-            .map(proxyUrl -> createProxyDownloadUrl(proxyUrl, downloadUrl))
+        return MCRExternalStoreDownloadProxies.getDownloadUrl(downloadProxy, derivateId, path, downloadUrl)
             .orElseThrow(() -> {
                 LOGGER.warn("Download proxy {} of store {} is not configured", downloadProxy, derivateId);
                 return error(Response.Status.SERVICE_UNAVAILABLE.getStatusCode(), "Download proxy is not available");
             });
-    }
-
-    private String createProxyDownloadUrl(String proxy, URL downloadUrl) {
-        return String.format(Locale.ROOT, "%s%s?%s", proxy, downloadUrl.getPath(), downloadUrl.getQuery());
     }
 
     private void ensureAllowedFileSize(MCRExternalStoreFileInfo fileInfo) {

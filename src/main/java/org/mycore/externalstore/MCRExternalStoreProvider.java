@@ -20,8 +20,6 @@ package org.mycore.externalstore;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.MalformedURLException;
-import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.NoSuchFileException;
@@ -101,14 +99,6 @@ public interface MCRExternalStoreProvider {
      * @throws IllegalArgumentException if the validity exceeds the maximum of the provider
      */
     URL getDownloadUrl(String path, Duration validity);
-
-    /**
-     * Returns base url.
-     *
-     * @return base url
-     * @throws MalformedURLException if url is malformed
-     */
-    URL getEndpointUrl() throws MalformedURLException, URISyntaxException;
 
     /**
      * Ensures that the provider is able to read.

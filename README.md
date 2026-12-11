@@ -103,6 +103,17 @@ Alternatively, the path can also be adapted.
 MCR.ExternalStore.ProxyServlet.Disabled=false
 MCR.ExternalStore.ProxyServlet.Url=%MCR.baseurl%/esp
 ```
+The proxy servlet only forwards downloads handed out by the REST API: `GET` requests for a downloadable file of a store
+that uses `internal`, with the query of the download url.
+Other requests are rejected, so the servlet cannot be used to reach other resources of an endpoint.
+The headers `Authorization` and `Cookie` are not forwarded, credentials for the application do not reach the store.
+The ip address of the client is not forwarded either, there is no `X-Forwarded-For` header.
+Files are served as sandboxed attachments (`Content-Disposition: attachment`, `Content-Security-Policy: sandbox`,
+`X-Content-Type-Options: nosniff`), so content of a store cannot run scripts in the context of the application.
+Only response headers describing the file are forwarded (`Content-Type`, `Content-Length`, `Content-Range`,
+`Content-Encoding`, `Accept-Ranges`, `ETag`, `Last-Modified`, `Cache-Control`, `Expires`), a store cannot set other
+headers like `Strict-Transport-Security` or `Set-Cookie` for the application.
+Redirects of a store are not forwarded, the proxy servlet answers them with `502 Bad Gateway`.
 
 ### Configure further proxies
 Further download proxies are configured by id, the proxy has to forward the path and query of a download url to the
@@ -231,6 +242,8 @@ curl -u user:password -X PUT -H 'Content-Type: application/json' -d '{"id": "int
 curl -u user:password -X DELETE "$OBJECT/derivates/mir_derivate_00000002"
 ```
 curl does not send credentials to the host of the presigned url when following the redirect.
+With the download proxy `internal`, the redirect stays on the host of the application and curl sends the credentials
+again, but the proxy servlet does not forward them.
 Do not use `--location-trusted`, a presigned url is rejected if credentials are sent in addition.
 
 ### Limitations

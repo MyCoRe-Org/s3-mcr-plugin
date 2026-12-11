@@ -178,7 +178,11 @@ export default class FileBrowserDerivate extends Vue {
         return;
       }
       const { url } = await resp.json();
-      window.open(url);
+      if (new URL(url, window.location.href).origin === window.location.origin) {
+        window.location.assign(url);
+      } else {
+        window.open(url);
+      }
     }
   }
 

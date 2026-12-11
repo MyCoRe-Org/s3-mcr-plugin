@@ -17,9 +17,14 @@
  */
 package org.mycore.externalstore;
 
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import org.mycore.common.config.MCRConfiguration2;
 import org.mycore.datamodel.metadata.MCRObjectID;
@@ -84,20 +89,48 @@ public final class MCRExternalStoreDownloadProxies {
     }
 
     /**
-     * Returns the url of a download proxy for a store.
+     * Returns the download url of a file routed through a download proxy.
+     * <p>
+     * The proxy servlet gets the path of the file in the store, so it can check that the file may be downloaded.
+     * Further proxies get the path of the download url, which they forward to the endpoint of the store.
      *
      * @param id id of the download proxy
      * @param derivateId derivate id of the store
-     * @return url of the download proxy or empty if the download proxy is not available
+     * @param path path of the file in the store
+     * @param downloadUrl download url of the file
+     * @return download url routed through the download proxy or empty if the download proxy is not available
      */
-    public static Optional<String> getUrl(String id, MCRObjectID derivateId) {
+    public static Optional<String> getDownloadUrl(String id, MCRObjectID derivateId, String path, URL downloadUrl) {
         if (!isAvailable(id)) {
             return Optional.empty();
         }
         if (INTERNAL.equals(id)) {
-            return getServletUrl().map(url -> url + "/" + derivateId);
+            return getServletUrl().map(url -> url + "/" + derivateId + "/" + encodePath(path) + getQuery(downloadUrl));
         }
-        return MCRConfiguration2.getString(PROPERTY_PREFIX + id + URL_SUFFIX);
+        return MCRConfiguration2.getString(PROPERTY_PREFIX + id + URL_SUFFIX)
+            .map(url -> getProxyDownloadUrl(url, downloadUrl));
+    }
+
+    /**
+     * Returns a download url routed through a proxy, which forwards the path and query of the download url to the
+     * endpoint of the store.
+     *
+     * @param proxyUrl url of the proxy
+     * @param downloadUrl download url
+     * @return download url routed through the proxy
+     */
+    public static String getProxyDownloadUrl(String proxyUrl, URL downloadUrl) {
+        return proxyUrl + downloadUrl.getPath() + getQuery(downloadUrl);
+    }
+
+    private static String getQuery(URL downloadUrl) {
+        return downloadUrl.getQuery() == null ? "" : "?" + downloadUrl.getQuery();
+    }
+
+    private static String encodePath(String path) {
+        return Arrays.stream(path.split("/", -1))
+            .map(segment -> URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20"))
+            .collect(Collectors.joining("/"));
     }
 
     private static Optional<String> getServletUrl() {

@@ -20,6 +20,7 @@ package org.mycore.externalstore.rest;
 import java.io.InputStream;
 import java.net.MalformedURLException;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.NoSuchFileException;
@@ -116,15 +117,12 @@ public class MCRExternalStoreTestProvider implements MCRExternalStoreProvider {
     @Override
     public URL getDownloadUrl(String path, Duration validity) {
         try {
-            return URI.create(DOWNLOAD_URL + path + DOWNLOAD_URL_QUERY).toURL();
-        } catch (MalformedURLException e) {
+            final URI downloadUrl = URI.create(DOWNLOAD_URL);
+            return new URI(downloadUrl.getScheme(), downloadUrl.getHost(), downloadUrl.getPath() + path,
+                DOWNLOAD_URL_QUERY.substring(1), null).toURL();
+        } catch (MalformedURLException | URISyntaxException e) {
             throw new IllegalArgumentException(e);
         }
-    }
-
-    @Override
-    public URL getEndpointUrl() {
-        throw new UnsupportedOperationException();
     }
 
     @Override
