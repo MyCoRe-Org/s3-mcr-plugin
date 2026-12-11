@@ -17,92 +17,143 @@
 -->
 
 <template>
-  <b-modal :id="modalId" :title="i18n.settings" size="lg" hide-footer v-on:show="load">
+  <b-modal
+    :id="modalId"
+    size="lg"
+    body-class="mcr-store-settings-body"
+    scrollable
+    v-on:show="load">
+    <template #modal-header="{ close }">
+      <div class="text-truncate">
+        <h5 class="modal-title mb-0 text-truncate">{{ title || i18n.settings }}</h5>
+        <small class="text-muted">
+          <i class="fas fa-database mr-1" aria-hidden="true" />
+          <template v-if="store">{{ typeLabel }} · </template>{{ derivateId }}
+        </small>
+      </div>
+      <span v-if="store" class="badge ml-auto mr-3 align-self-center" :class="statusClass">
+        {{ i18n[`indexStatus${store.indexStatus}`] }}
+      </span>
+      <button
+        type="button"
+        class="close"
+        :class="{ 'ml-auto': !store }"
+        :aria-label="i18n.close"
+        v-on:click="close()">
+        <span aria-hidden="true">&times;</span>
+      </button>
+    </template>
     <div v-if="loading" class="text-center my-3">
       <b-spinner :label="i18n.loading" />
     </div>
     <template v-else>
       <b-alert :show="errorMessage !== null" variant="danger">{{ errorMessage }}</b-alert>
-      <b-alert :show="successMessage !== null" variant="success" dismissible
+      <b-alert
+        :show="successMessage !== null"
+        variant="success"
+        dismissible
         v-on:dismissed="successMessage = null">
         {{ successMessage }}
       </b-alert>
-      <dl v-if="store" class="row mb-0">
-        <dt class="col-sm-4">{{ i18n.storeType }}</dt>
-        <dd class="col-sm-8">{{ store.type }}</dd>
-        <dt class="col-sm-4">{{ i18n.indexStatus }}</dt>
-        <dd class="col-sm-8">
-          <span class="badge" :class="statusClass">
-            {{ i18n[`indexStatus${store.indexStatus}`] }}
-          </span>
-        </dd>
-      </dl>
 
-      <h5 class="mt-3">{{ i18n.connection }}</h5>
-      <template v-if="!editing">
-        <dl v-if="settings" class="row mb-2">
-          <template v-for="field in settingFields">
-            <dt :key="`${field}-label`" class="col-sm-4">{{ i18n[field] }}</dt>
-            <dd :key="`${field}-value`" class="col-sm-8 text-break">{{ formatSetting(field) }}</dd>
-          </template>
-        </dl>
-        <p v-if="!canEditSettings" class="text-muted small">{{ i18n.settingsNotReady }}</p>
-        <b-button
-          variant="outline-primary"
-          size="sm"
-          :disabled="!canEditSettings"
-          v-on:click="editing = true">
-          {{ i18n.editSettings }}
-        </b-button>
-      </template>
-      <form v-else :id="`${modalId}-form`" novalidate v-on:submit.prevent="saveSettings">
-        <s3-settings-fields
-          ref="fields"
-          :id-prefix="modalId"
-          :initial="formSettings"
-          secret-key-hint />
-        <div class="d-flex justify-content-end">
-          <span v-if="saving" class="text-muted mr-auto align-self-center">
-            <b-spinner small class="mr-1" />{{ i18n.testingConnection }}
-          </span>
+      <div class="card shadow-sm mb-3">
+        <div class="card-header bg-white d-flex align-items-center">
+          <strong>
+            <i class="fas fa-plug text-muted mr-2" aria-hidden="true" />{{ i18n.connection }}
+          </strong>
           <b-button
-            variant="secondary"
-            class="mr-2"
-            :disabled="saving"
-            v-on:click="editing = false">
-            {{ i18n.cancel }}
+            v-if="!editing"
+            variant="outline-primary"
+            size="sm"
+            class="ml-auto"
+            :disabled="!canEditSettings"
+            v-on:click="editing = true">
+            <i class="fas fa-pen mr-1" aria-hidden="true" />{{ i18n.editSettings }}
           </b-button>
-          <b-button variant="primary" type="submit" :disabled="saving">{{ i18n.save }}</b-button>
         </div>
-      </form>
-
-      <template v-if="store">
-        <h5 class="mt-4">{{ i18n.downloadProxy }}</h5>
-        <div class="form-row align-items-end">
-          <div class="col-sm-8 form-group mb-sm-0">
-            <label class="sr-only" :for="`${modalId}-downloadProxy`">
-              {{ i18n.downloadProxy }}
-            </label>
-            <select :id="`${modalId}-downloadProxy`" v-model="downloadProxy" class="custom-select"
-              :aria-describedby="`${modalId}-downloadProxy-help`">
-              <option :value="null">{{ i18n.noDownloadProxy }}</option>
-              <option v-for="proxy in proxyOptions" :key="proxy" :value="proxy">{{ proxy }}</option>
-            </select>
-          </div>
-          <div class="col-sm-4">
+        <div v-if="!editing" class="card-body py-2">
+          <dl v-if="settings" class="mb-0">
+            <div
+              v-for="(field, index) in settingFields"
+              :key="field"
+              class="d-sm-flex py-1"
+              :class="{ 'border-bottom': index < settingFields.length - 1 }">
+              <dt class="font-weight-normal text-muted mcr-store-settings-label">
+                {{ i18n[field] }}
+              </dt>
+              <dd class="mb-0 text-break">{{ formatSetting(field) }}</dd>
+            </div>
+          </dl>
+          <p v-if="!canEditSettings" class="text-muted small my-1">{{ i18n.settingsNotReady }}</p>
+        </div>
+        <form
+          v-else
+          :id="`${modalId}-form`"
+          class="card-body"
+          novalidate
+          v-on:submit.prevent="saveSettings">
+          <s3-settings-fields
+            ref="fields"
+            :id-prefix="modalId"
+            :initial="formSettings"
+            secret-key-hint />
+          <div class="d-flex justify-content-end">
+            <span v-if="saving" class="text-muted mr-auto align-self-center">
+              <b-spinner small class="mr-1" />{{ i18n.testingConnection }}
+            </span>
             <b-button
-              variant="outline-primary"
-              block
-              :disabled="savingProxy || downloadProxy === store.downloadProxy"
-              v-on:click="saveDownloadProxy">
-              <b-spinner v-if="savingProxy" small class="mr-1" />{{ i18n.save }}
+              variant="secondary"
+              class="mr-2"
+              :disabled="saving"
+              v-on:click="editing = false">
+              {{ i18n.cancel }}
             </b-button>
+            <b-button variant="primary" type="submit" :disabled="saving">{{ i18n.save }}</b-button>
           </div>
+        </form>
+      </div>
+
+      <div v-if="store" class="card shadow-sm">
+        <div class="card-header bg-white">
+          <strong>
+            <i class="fas fa-download text-muted mr-2" aria-hidden="true" />{{ i18n.downloadProxy }}
+          </strong>
         </div>
-        <small :id="`${modalId}-downloadProxy-help`" class="form-text text-muted">
-          {{ i18n.helpDownloadProxy }}
-        </small>
-      </template>
+        <div class="card-body">
+          <div class="form-row align-items-center">
+            <div class="col-sm-8 mb-2 mb-sm-0">
+              <label class="sr-only" :for="`${modalId}-downloadProxy`">
+                {{ i18n.downloadProxy }}
+              </label>
+              <select
+                :id="`${modalId}-downloadProxy`"
+                v-model="downloadProxy"
+                class="custom-select"
+                :aria-describedby="`${modalId}-downloadProxy-help`">
+                <option :value="null">{{ i18n.noDownloadProxy }}</option>
+                <option v-for="proxy in proxyOptions" :key="proxy" :value="proxy">
+                  {{ proxy }}
+                </option>
+              </select>
+            </div>
+            <div class="col-sm-4">
+              <b-button
+                variant="outline-primary"
+                block
+                :disabled="savingProxy || downloadProxy === store.downloadProxy"
+                v-on:click="saveDownloadProxy">
+                <b-spinner v-if="savingProxy" small class="mr-1" />{{ i18n.save }}
+              </b-button>
+            </div>
+          </div>
+          <small :id="`${modalId}-downloadProxy-help`" class="form-text text-muted">
+            {{ i18n.helpDownloadProxy }}
+          </small>
+        </div>
+      </div>
+    </template>
+    <template #modal-footer="{ close }">
+      <b-button variant="secondary" v-on:click="close()">{{ i18n.close }}</b-button>
     </template>
   </b-modal>
 </template>
@@ -162,6 +213,9 @@ export default class StoreSettingsDialog extends Vue {
   @Prop({ required: false })
   token?: Token;
 
+  @Prop({ default: '' })
+  title!: string;
+
   store: StoreInfo | null = null;
 
   settings: S3BucketSettings | null = null;
@@ -187,8 +241,8 @@ export default class StoreSettingsDialog extends Vue {
 
   i18n: Record<string, string> = {
     settings: '',
+    close: '',
     loading: '',
-    storeType: '',
     indexStatus: '',
     indexStatusPENDING: '',
     indexStatusREADY: '',
@@ -245,8 +299,15 @@ export default class StoreSettingsDialog extends Vue {
       ? [...this.downloadProxies, current] : this.downloadProxies;
   }
 
+  get typeLabel(): string {
+    return this.store?.type.toUpperCase() ?? '';
+  }
+
   formatSetting(field: SettingField): string {
     const value = this.settings?.[field];
+    if (field === 'accessKey' && typeof value === 'string' && value.length > 8) {
+      return `${value.slice(0, 4)}••••${value.slice(-4)}`;
+    }
     if (typeof value === 'boolean') {
       return value ? this.i18n.yes : this.i18n.no;
     }
@@ -350,3 +411,13 @@ export default class StoreSettingsDialog extends Vue {
   }
 }
 </script>
+
+<style>
+.mcr-store-settings-body {
+  background-color: #f4f6f8;
+}
+
+.mcr-store-settings-label {
+  flex: 0 0 40%;
+}
+</style>

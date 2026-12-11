@@ -47,7 +47,7 @@
                 <b-dropdown-item
                   v-if="canCreate && !createActionInjected"
                   v-on:click="openDialog(derivate, 'mcr-fb-create')">
-                  {{ i18n.addBucket }}
+                  {{ i18n.addStore }}
                 </b-dropdown-item>
                 <b-dropdown-item
                   v-if="derivate.canManage"
@@ -93,7 +93,7 @@
         class="text-center text-muted my-3">
         <p>{{ i18n.noStores }}</p>
         <b-button variant="primary" size="sm" v-b-modal.mcr-fb-create>
-          <i class="fas fa-plus mr-1" aria-hidden="true" />{{ i18n.addBucket }}
+          <i class="fas fa-plus mr-1" aria-hidden="true" />{{ i18n.addStore }}
         </b-button>
       </div>
     </template>
@@ -113,6 +113,7 @@
       :base-url="baseUrl"
       :object-id="objectId"
       :derivate-id="current.id"
+      :title="current.title"
       :token="token" />
 
     <b-modal
@@ -222,7 +223,7 @@ export default class FileBrowser extends Vue {
   i18n: Record<string, string> = {
     loading: '',
     actions: '',
-    addBucket: '',
+    addStore: '',
     settings: '',
     manageDerivate: '',
     deleteBucket: '',
@@ -250,7 +251,7 @@ export default class FileBrowser extends Vue {
     const link = document.createElement('a');
     link.className = 'dropdown-item';
     link.href = '#';
-    link.textContent = this.i18n.addBucket;
+    link.textContent = this.i18n.addStore;
     link.addEventListener('click', (event) => {
       event.preventDefault();
       this.$root.$emit('bv::show::modal', 'mcr-fb-create');

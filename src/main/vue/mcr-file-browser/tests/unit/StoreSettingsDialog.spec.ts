@@ -45,7 +45,7 @@ const respond = (indexStatus = 'READY') => (url: string, init?: RequestInit) => 
   }
   if (url === `${STORE_URL}/settings`) {
     return Promise.resolve(fakeResponse({
-      protocol: 'https', endpoint: 's3.example.org', bucket: 'bucket', accessKey: 'key', pathStyleAccess: null,
+      protocol: 'https', endpoint: 's3.example.org', bucket: 'bucket', accessKey: 'AKIAEXAMPLE3F2Q', pathStyleAccess: null,
     }));
   }
   return Promise.resolve(fakeResponse([{ id: 'internal' }]));
@@ -141,5 +141,12 @@ describe('StoreSettingsDialog', () => {
     await vm.saveSettings();
     expect(putCalls()).toHaveLength(1);
     expect(vm.settings?.endpoint).toBe('s3.example.org');
+  });
+
+  it('shows type, title and a masked access key', async () => {
+    const wrapper = await mountDialog();
+    expect(wrapper.text()).toContain('S3');
+    expect(wrapper.text()).toContain('AKIA••••3F2Q');
+    expect(wrapper.text()).not.toContain('AKIAEXAMPLE3F2Q');
   });
 });

@@ -17,8 +17,28 @@
 -->
 
 <template>
-  <b-modal :id="modalId" :title="i18n.addBucket" size="lg" :busy="saving" no-close-on-backdrop
+  <b-modal
+    :id="modalId"
+    :title="i18n.addStore"
+    size="lg"
+    :busy="saving"
+    header-class="border-bottom-0 pb-0"
+    no-close-on-backdrop
     v-on:show="reset">
+    <ul class="nav nav-tabs mx-n3 px-3 mt-n2 mb-3" role="tablist">
+      <li v-for="type in storeTypes" :key="type.id" class="nav-item">
+        <a
+          href="#"
+          class="nav-link"
+          :class="{ active: type.id === storeType }"
+          role="tab"
+          :aria-selected="type.id === storeType ? 'true' : 'false'"
+          v-on:click.prevent="storeType = type.id">
+          <i class="fas fa-database mr-1" aria-hidden="true" />{{ type.label }}
+        </a>
+      </li>
+    </ul>
+    <p class="text-muted small">{{ i18n[`storeTypeDescription_${storeType}`] }}</p>
     <b-alert :show="errorMessage !== null" variant="danger">
       {{ i18n.addBucketError }} {{ errorMessage }}
     </b-alert>
@@ -58,7 +78,7 @@
         {{ i18n.cancel }}
       </b-button>
       <b-button variant="primary" type="submit" :form="`${modalId}-form`" :disabled="saving">
-        {{ i18n.addBucket }}
+        {{ i18n.add }}
       </b-button>
     </template>
   </b-modal>
@@ -76,6 +96,8 @@ import I18n from '@/i18n';
 import S3SettingsFields from '@/components/S3SettingsFields.vue';
 import { DownloadProxy, Token } from '@/model';
 import { createS3Store, getDownloadProxies, getErrorMessage } from '@/api/Client';
+
+const STORE_TYPES = [{ id: 's3', label: 'S3' }];
 
 @Component({
   components: {
@@ -111,8 +133,14 @@ export default class StoreCreateDialog extends Vue {
 
   formKey = 0;
 
+  storeTypes = STORE_TYPES;
+
+  storeType = STORE_TYPES[0].id;
+
   i18n: Record<string, string> = {
-    addBucket: '',
+    addStore: '',
+    add: '',
+    storeTypeDescription_s3: '',
     addBucketError: '',
     title: '',
     helpTitle: '',

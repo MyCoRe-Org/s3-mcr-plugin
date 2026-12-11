@@ -24,7 +24,8 @@ export const fakeResponse = (body: unknown, status = 200, statusText = ''): Resp
 } as unknown as Response);
 
 export const modalStub = {
-  template: '<div><slot /><slot name="modal-footer" :cancel="() => {}" /></div>',
+  template: '<div><slot name="modal-header" :close="() => {}" /><slot />'
+    + '<slot name="modal-footer" :cancel="() => {}" :close="() => {}" /></div>',
 };
 
 export const flush = (): Promise<void> => new Promise((resolve) => {

@@ -117,4 +117,11 @@ describe('StoreCreateDialog', () => {
     const wrapper = await mountDialog();
     expect(wrapper.find('#create-downloadProxy').exists()).toBe(false);
   });
+
+  it('offers the store types as tabs', async () => {
+    const wrapper = await mountDialog();
+    const tabs = wrapper.findAll('.nav-tabs .nav-link');
+    expect(tabs.wrappers.map((t) => t.text())).toEqual(['S3']);
+    expect(tabs.at(0).classes()).toContain('active');
+  });
 });
