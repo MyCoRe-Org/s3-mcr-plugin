@@ -63,12 +63,25 @@ public final class MCRExternalStoreProxyResolver {
      * @return url to forward the request to or empty if the request must not be forwarded
      */
     public static Optional<URL> resolveDownloadUrl(MCRObjectID derivateId, String path, String query) {
-        final Map<String, String> parameters = getParameters(query);
-        final boolean downloadToken = MCRExternalStoreDownloadProxies.isDownloadTokenEnabled();
-        if (downloadToken && !MCRExternalStoreDownloadToken.isValid(
-            parameters.get(MCRExternalStoreDownloadToken.PARAMETER), derivateId, path)) {
+        final Map<String, String> parameters;
+        try {
+            parameters = getParameters(query);
+        } catch (IllegalArgumentException e) {
             return Optional.empty();
         }
+        if (MCRExternalStoreDownloadProxies.isDownloadTokenEnabled()) {
+            if (!MCRExternalStoreDownloadToken.isValid(parameters.get(MCRExternalStoreDownloadToken.PARAMETER),
+                derivateId, path)) {
+                return Optional.empty();
+            }
+            return findDownloadUrl(derivateId, path);
+        }
+        return findDownloadUrl(derivateId, path)
+            .filter(downloadUrl -> parameters.keySet().containsAll(getParameters(downloadUrl.getQuery()).keySet()))
+            .flatMap(downloadUrl -> withQuery(downloadUrl, query));
+    }
+
+    private static Optional<URL> findDownloadUrl(MCRObjectID derivateId, String path) {
         final MCRExternalStore store;
         try {
             store = MCRExternalStoreService.getInstance().getStore(derivateId);
@@ -83,17 +96,14 @@ public final class MCRExternalStoreProxyResolver {
         if (!downloadable) {
             return Optional.empty();
         }
-        final URL downloadUrl = store.getStoreProvider().getDownloadUrl(path,
-            MCRExternalStoreConstants.DOWNLOAD_URL_VALIDITY);
-        if (downloadToken) {
-            return Optional.of(downloadUrl);
-        }
-        if (!parameters.keySet().containsAll(getParameters(downloadUrl.getQuery()).keySet())) {
-            return Optional.empty();
-        }
+        return Optional.of(store.getStoreProvider().getDownloadUrl(path,
+            MCRExternalStoreConstants.DOWNLOAD_URL_VALIDITY));
+    }
+
+    private static Optional<URL> withQuery(URL downloadUrl, String query) {
+        final String origin = downloadUrl.getProtocol() + "://" + downloadUrl.getAuthority() + downloadUrl.getPath();
         try {
-            return Optional.of(URI.create(downloadUrl.getProtocol() + "://" + downloadUrl.getAuthority()
-                + downloadUrl.getPath() + "?" + query).toURL());
+            return Optional.of(URI.create(query == null || query.isEmpty() ? origin : origin + "?" + query).toURL());
         } catch (IllegalArgumentException | MalformedURLException e) {
             return Optional.empty();
         }

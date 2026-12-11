@@ -35,6 +35,7 @@ import org.mycore.common.config.MCRConfiguration2;
 import org.mycore.datamodel.metadata.MCRMetadataManager;
 import org.mycore.datamodel.metadata.MCRObjectID;
 import org.mycore.externalstore.MCRExternalStoreDownloadProxies;
+import org.mycore.externalstore.MCRExternalStoreService;
 import org.mycore.externalstore.MCRExternalStoreTestUtils;
 import org.mycore.externalstore.index.MCRExternalStoreInfoIndexManager;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
@@ -130,6 +131,28 @@ public class MCRExternalStoreProxyResolverTest extends MCRStoreTestCase {
         assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "missing.txt", query).isEmpty());
         final String token = MCRExternalStoreDownloadToken.create(derivateId, "dir/file.txt", VALIDITY);
         assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "token=" + token)
+            .isEmpty());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_withoutDownloadTokenAndQuery() throws Exception {
+        MCRConfiguration2.set(DOWNLOAD_TOKEN, "false");
+        final MCRObjectID storeId = MCRExternalStoreService.createStore(objectId, MCRExternalStoreTestUtils.STORE_TYPE,
+            Map.of(MCRExternalStoreTestProvider.BUCKET, MCRExternalStoreTestProvider.UNSIGNED_BUCKET),
+            MCRExternalStoreDownloadProxies.INTERNAL, null);
+        addFiles(storeId);
+        assertEquals(MCRExternalStoreTestProvider.DOWNLOAD_URL + "dir/file.txt",
+            MCRExternalStoreProxyResolver.resolveDownloadUrl(storeId, "dir/file.txt", null).orElseThrow().toString());
+        assertEquals(MCRExternalStoreTestProvider.DOWNLOAD_URL + "dir/file.txt",
+            MCRExternalStoreProxyResolver.resolveDownloadUrl(storeId, "dir/file.txt", "").orElseThrow().toString());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_invalidEncoding() {
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "token=%").isEmpty());
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "%zz=1").isEmpty());
+        MCRConfiguration2.set(DOWNLOAD_TOKEN, "false");
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "signature=%")
             .isEmpty());
     }
 

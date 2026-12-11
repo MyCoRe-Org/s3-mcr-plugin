@@ -56,6 +56,8 @@ public class MCRExternalStoreTestProvider implements MCRExternalStoreProvider {
 
     public static final String DOWNLOAD_URL_QUERY = "?signature=test";
 
+    public static final String UNSIGNED_BUCKET = "unsigned";
+
     private static final Map<String, MCRExternalStoreFileInfo> FILES = new ConcurrentHashMap<>();
 
     private Map<String, String> settings;
@@ -118,8 +120,9 @@ public class MCRExternalStoreTestProvider implements MCRExternalStoreProvider {
     public URL getDownloadUrl(String path, Duration validity) {
         try {
             final URI downloadUrl = URI.create(DOWNLOAD_URL);
-            return new URI(downloadUrl.getScheme(), downloadUrl.getHost(), downloadUrl.getPath() + path,
-                DOWNLOAD_URL_QUERY.substring(1), null).toURL();
+            final String query = UNSIGNED_BUCKET.equals(settings.get(BUCKET)) ? null : DOWNLOAD_URL_QUERY.substring(1);
+            return new URI(downloadUrl.getScheme(), downloadUrl.getHost(), downloadUrl.getPath() + path, query, null)
+                .toURL();
         } catch (MalformedURLException | URISyntaxException e) {
             throw new IllegalArgumentException(e);
         }
