@@ -180,6 +180,11 @@ const INDEX_POLL_INTERVAL = 5000;
   directives: {
     'b-modal': VBModal,
   },
+  data() {
+    return {
+      token: undefined,
+    };
+  },
 })
 export default class FileBrowser extends Vue {
   @Prop({ default: 'http://localhost:8291/mir/' })
