@@ -31,17 +31,18 @@
           <template v-if="store">{{ typeLabel }} · </template>{{ derivateId }}
         </small>
       </div>
-      <span v-if="store" class="badge ml-auto mr-3 align-self-center" :class="statusClass">
-        {{ i18n[`indexStatus${store.indexStatus}`] }}
-      </span>
-      <button
-        type="button"
-        class="close"
-        :class="{ 'ml-auto': !store }"
-        :aria-label="i18n.close"
-        v-on:click="close()">
-        <span aria-hidden="true">&times;</span>
-      </button>
+      <div class="d-flex align-items-center ml-auto pl-3">
+        <span v-if="store" class="badge mr-3" :class="statusClass">
+          {{ i18n[`indexStatus${store.indexStatus}`] }}
+        </span>
+        <button
+          type="button"
+          class="close m-0 p-0"
+          :aria-label="i18n.close"
+          v-on:click="close()">
+          <span aria-hidden="true">&times;</span>
+        </button>
+      </div>
     </template>
     <div v-if="loading" class="text-center my-3">
       <b-spinner :label="i18n.loading" />
