@@ -26,6 +26,8 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.NoSuchFileException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
@@ -65,11 +67,29 @@ import com.amazonaws.services.s3.model.S3ObjectSummary;
  */
 public class MCRExternalStoreS3Provider implements MCRExternalStoreProvider {
 
+    /**
+     * Maximum validity of a presigned url with signature version 4.
+     */
+    public static final Duration MAX_DOWNLOAD_URL_VALIDITY = Duration.ofDays(7);
+
     private static final Logger LOGGER = LogManager.getLogger();
 
     private MCRExternalStoreS3Settings settings;
 
     private AmazonS3 client;
+
+    /**
+     * Ensures that a validity does not exceed {@link #MAX_DOWNLOAD_URL_VALIDITY}.
+     *
+     * @param validity validity of download urls
+     * @throws IllegalArgumentException if the validity exceeds the maximum
+     */
+    public static void ensureValidDownloadUrlValidity(Duration validity) {
+        if (validity.compareTo(MAX_DOWNLOAD_URL_VALIDITY) > 0) {
+            throw new IllegalArgumentException("Download url validity " + validity + " exceeds maximum of "
+                + MAX_DOWNLOAD_URL_VALIDITY + " for presigned s3 urls");
+        }
+    }
 
     @Override
     public void init(Map<String, String> settingsMap) {
@@ -138,18 +158,12 @@ public class MCRExternalStoreS3Provider implements MCRExternalStoreProvider {
     }
 
     @Override
-    public URL getDownloadUrl(String path) {
+    public URL getDownloadUrl(String path, Duration validity) {
+        ensureValidDownloadUrlValidity(validity);
         final GeneratePresignedUrlRequest generatePresignedUrlRequest
             = new GeneratePresignedUrlRequest(settings.bucket(), getKey(path)).withMethod(HttpMethod.GET)
-                .withExpiration(getExpirationDate());
+                .withExpiration(Date.from(Instant.now().plus(validity)));
         return client.generatePresignedUrl(generatePresignedUrlRequest);
-    }
-
-    private Date getExpirationDate() {
-        final Date expiration = new Date();
-        final long expTimeMillis = expiration.getTime() + 1000 * 60 * 60;
-        expiration.setTime(expTimeMillis);
-        return expiration;
     }
 
     @Override

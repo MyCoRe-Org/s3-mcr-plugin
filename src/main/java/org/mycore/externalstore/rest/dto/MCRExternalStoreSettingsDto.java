@@ -18,10 +18,20 @@
 
 package org.mycore.externalstore.rest.dto;
 
+import java.util.Map;
+
 /**
- * Dto for store settings which may be exposed.
+ * Dto for the settings of a store, which is read and written by the REST API.
  * <p>
- * Implementations list the exposed settings explicitly, so secrets like credentials are never included.
+ * Implementations list the settings explicitly. Secrets like credentials can be written, but are never read, e.g. by
+ * {@link com.fasterxml.jackson.annotation.JsonProperty.Access#WRITE_ONLY}.
  */
 public interface MCRExternalStoreSettingsDto {
+
+    /**
+     * Returns the settings for the store provider, including secrets.
+     *
+     * @return settings for the store provider
+     */
+    Map<String, String> toSettings();
 }

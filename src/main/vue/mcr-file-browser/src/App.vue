@@ -23,36 +23,36 @@
       <b-spinner label="Spinning"></b-spinner>
     </div>
     <!-- Normal viewer-->
-    <div class="mb-3" v-else-if="derivateInfos.length > 0">
+    <div class="mb-3" v-else-if="storeDerivates.length > 0">
       <h3> {{ i18n.headline }}</h3>
       <div class="card">
         <div class="card-header">
           <div class="row">
             <div class="col">
-              <select v-if="derivateInfos.length > 1" class="form-control" v-model="current">
-                <option v-for="info in derivateInfos" :value="info" :key="info.id">
-                  {{ getTitle(info) }}
+              <select v-if="storeDerivates.length > 1" class="form-control" v-model="current">
+                <option v-for="derivate in storeDerivates" :value="derivate" :key="derivate.id">
+                  {{ derivate.title }}
                 </option>
               </select>
-              <span v-else class="title">{{getTitle(derivateInfos[0])}}</span>
+              <span v-else class="title">{{ storeDerivates[0].title }}</span>
             </div>
-            <div class="col-auto options" v-if="current?.write || current?.delete">
+            <div class="col-auto options" v-if="hasActions">
               <b-dropdown variant="link"
                           toggle-class="text-decoration-none">
                 <template #button-content>
                   <span class="fas fa-cog"></span><span> Aktionen</span>
                 </template>
-                <b-dropdown-item v-b-modal.modal-1 v-if="canCreate">
+                <b-dropdown-item v-if="canCreate" v-on:click="openCreate">
                   {{ i18n.addBucket }}
                 </b-dropdown-item>
-                <b-dropdown-item v-b-modal.modal-3 v-if="current.write">
+                <b-dropdown-item v-if="current.canManage" v-on:click="openInfo">
                   {{ i18n.displayInfo }}
                 </b-dropdown-item>
-                <b-dropdown-item v-if="current.write"
-                  :href="baseUrl + 'editor/editor-derivate.xed?derivateid='+current.id">
+                <b-dropdown-item v-if="current.canEdit"
+                  :href="baseUrl + 'editor/editor-derivate.xed?derivateid=' + current.id">
                   {{ i18n.manageDerivate }}
                 </b-dropdown-item>
-                <b-dropdown-item v-b-modal.modal-2 v-if="current.delete">
+                <b-dropdown-item v-b-modal.modal-2 v-if="current.canDelete">
                   {{ i18n.deleteBucket }}
                 </b-dropdown-item>
               </b-dropdown>
@@ -60,33 +60,46 @@
           </div>
         </div>
         <div class="card-body p-0">
-          <file-browser-derivate v-if="current !== null" :base-url="baseUrl"
-                                  :object-id="objectId"
-                                  :derivate-id="current.id"
-                                  :token="token"
-                                  :title="getTitle(current)"
+          <b-alert :show="indexStatus === 'PENDING'" variant="info" class="m-2">
+            {{ i18n.indexPending }}
+          </b-alert>
+          <b-alert :show="indexStatus === 'FAILED'" variant="danger" class="m-2">
+            {{ i18n.indexFailed }}
+          </b-alert>
+          <file-browser-derivate :key="current.id"
+                                 :base-url="baseUrl"
+                                 :object-id="objectId"
+                                 :derivate-id="current.id"
+                                 :token="token"
+                                 :title="current.title"
           />
         </div>
       </div>
     </div>
     <!-- creation dialog, without viewer -->
-    <div v-else-if="derivateInfos.length == 0 && canCreate">
+    <div v-else-if="canCreate">
       <h3>{{ i18n.headline }}</h3>
       <div class="jumbotron text-center">
-        <a v-b-modal.modal-1  v-if="canCreate">{{ i18n.addBucket }}</a>
+        <a href="#" v-on:click.prevent="openCreate">{{ i18n.addBucket }}</a>
       </div>
     </div>
 
-    <b-modal v-if="current !== null" id="modal-3" :title="i18n.displayInfo"
-      hide-footer hide-backdrop>
-      <dl v-for="(value,name) in current.metadata" :key="name">
-        <dt>{{ i18n[name] }}</dt>
+    <b-modal id="modal-3" :title="i18n.displayInfo" hide-footer hide-backdrop>
+      <b-alert :show="infoErrorMessage !== null" variant="danger">
+        {{ infoErrorMessage }}
+      </b-alert>
+      <dl v-for="(value, name) in settings" :key="name">
+        <dt>{{ i18n[name] || name }}</dt>
         <dd>{{ value }}</dd>
+      </dl>
+      <dl v-if="downloadProxy">
+        <dt>{{ i18n.downloadProxy }}</dt>
+        <dd>{{ downloadProxy }}</dd>
       </dl>
     </b-modal>
 
     <b-modal id="modal-1" :title="i18n.addBucket" hide-footer hide-backdrop>
-      <new-s3-file-system-form v-on:saveBucket="saveBucket">
+      <new-s3-file-system-form v-on:saveBucket="saveBucket" :download-proxies="downloadProxies">
         <b-alert v-model="showAddBucketError" dismissible variant="danger">
           {{ i18n.addBucketError }}
           {{ addBucketErrorMessage }}
@@ -122,17 +135,21 @@ import {
 } from 'bootstrap-vue';
 import I18n from '@/i18n';
 import {
+  DownloadProxy,
+  IndexStatus,
   S3BucketSettings,
+  StoreDerivate,
+  StoreInfo,
   Token,
-  TokenResponse,
-  DerivateInformations,
-  DerivateInfo,
 } from '@/model';
 import {
-  getInfo,
-  saveS3Bucket,
-  removeStore,
-  getJWT,
+  createS3Store,
+  deleteDerivate,
+  getDownloadProxies,
+  getErrorMessage,
+  getStore,
+  getStoreSettings,
+  loadToken,
 } from '@/api/Client';
 
 Vue.use(ModalPlugin);
@@ -160,9 +177,29 @@ export default class FileBrowser extends Vue {
   })
   objectId!: string;
 
-  canCreate?: boolean = false;
+  @Prop({
+    default: '[{"id":"mir_derivate_00000005","title":"Bucket","canEdit":true,"canManage":true,"canDelete":true}]',
+  })
+  stores!: string;
 
-  current: DerivateInfo | null = null;
+  @Prop({
+    type: Boolean,
+    default: false,
+  })
+  canCreate!: boolean;
+
+  storeDerivates: StoreDerivate[] = [];
+
+  current: StoreDerivate | null = null;
+
+  indexStatuses: Record<string, IndexStatus> = {};
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  settings: Record<string, any> = {};
+
+  downloadProxy: string | null = null;
+
+  infoErrorMessage: string | null = null;
 
   showAddBucketError = false;
 
@@ -172,7 +209,7 @@ export default class FileBrowser extends Vue {
 
   addBucketErrorMessage = '';
 
-  derivateInfos: DerivateInfo[] = [];
+  downloadProxies: string[] = [];
 
   token?: Token;
 
@@ -182,93 +219,103 @@ export default class FileBrowser extends Vue {
     addBucketError: '',
     addBucket: '',
     deleteBucket: '',
+    deleteBucketError: '',
     deleteBucketModal: '',
     headline: '',
     displayInfo: '',
+    manageDerivate: '',
+    indexPending: '',
+    indexFailed: '',
     endpoint: '',
     bucket: '',
     accessKey: '',
-    scretKey: '',
     pathStyleAccess: '',
     directory: '',
     protocol: '',
-    useDownloadProxy: '',
-    customDownloadProxyUrl: '',
+    downloadProxy: '',
   };
 
-  async loadContents(): Promise<void> {
-    this.loaded = false;
-    const response = await getInfo(this.baseUrl, this.objectId, this.token);
-    if (!response.ok) {
-      console.error('Error while loading contents');
-      return;
-    }
-    const newInfos: DerivateInformations = await response.json();
-
-    while (this.derivateInfos.length > 0) {
-      this.derivateInfos.pop();
-    }
-
-    this.canCreate = newInfos.create;
-
-    newInfos.derivates.filter((info) => info.view).forEach((info) => {
-      this.derivateInfos.push(info);
-    });
-
-    if (this.derivateInfos.length > 0) {
-      const [derivateInfo] = this.derivateInfos;
-      this.current = derivateInfo;
-    }
-    this.loaded = true;
+  get indexStatus(): IndexStatus | null {
+    return this.current === null ? null : this.indexStatuses[this.current.id] ?? null;
   }
 
-  async loadToken(): Promise<void> {
-    const resp = await getJWT(this.baseUrl);
-    if (resp.ok) {
-      const tokenResponse: TokenResponse = await resp.json();
-      if (tokenResponse.login_success) {
-        this.token = {
-          tokenType: tokenResponse.token_type,
-          accessToken: tokenResponse.access_token,
-        };
-      } else {
-        console.error('Error while fetching JWT');
-      }
-    } else {
-      console.error('Error while fetching JWT');
+  get hasActions(): boolean {
+    if (this.canCreate) {
+      return true;
     }
+    const { current } = this;
+    return current !== null && (current.canEdit || current.canManage || current.canDelete);
   }
 
   async created(): Promise<void> {
     await I18n.loadToObject(this.i18n);
-    if (process.env.NODE_ENV === 'production') {
-      await this.loadToken();
+    this.token = await loadToken(this.baseUrl);
+    const derivates: StoreDerivate[] = JSON.parse(this.stores || '[]');
+    const responses = await Promise.all(derivates
+      .map((derivate) => getStore(this.baseUrl, this.objectId, derivate.id, this.token)));
+    const indexStatuses: Record<string, IndexStatus> = {};
+    await Promise.all(responses.map(async (response, i) => {
+      if (response.ok) {
+        const store: StoreInfo = await response.json();
+        indexStatuses[derivates[i].id] = store.indexStatus;
+      } else if (response.status !== 404) {
+        console.error('Error while loading store', derivates[i].id);
+      }
+    }));
+    this.indexStatuses = indexStatuses;
+    this.storeDerivates = derivates.filter((derivate, i) => responses[i].status !== 404);
+    if (this.storeDerivates.length > 0) {
+      [this.current] = this.storeDerivates;
+    }
+    this.loaded = true;
+  }
+
+  async openInfo(): Promise<void> {
+    if (this.current === null) {
+      return;
+    }
+    this.infoErrorMessage = null;
+    this.settings = {};
+    this.downloadProxy = null;
+    const { id } = this.current;
+    const settingsResponse = await getStoreSettings(this.baseUrl, this.objectId, id, this.token);
+    const storeResponse = await getStore(this.baseUrl, this.objectId, id, this.token);
+    if (settingsResponse.ok && storeResponse.ok) {
+      this.settings = await settingsResponse.json();
+      const store: StoreInfo = await storeResponse.json();
+      this.downloadProxy = store.downloadProxy;
     } else {
-      this.token = {
-        tokenType: 'Basic',
-        accessToken: 'YWRtaW5pc3RyYXRvcjphbGxlc3dpcmRndXQ=',
-      };
+      const failed = settingsResponse.ok ? storeResponse : settingsResponse;
+      this.infoErrorMessage = await getErrorMessage(failed);
     }
-    await this.loadContents();
+    this.$bvModal.show('modal-3');
   }
 
-  getTitle(info: DerivateInfo): string {
-    if (info.titles.length > 0) {
-      return info.titles[0].text;
-    }
-    return info.id;
+  async openCreate(): Promise<void> {
+    this.showAddBucketError = false;
+    this.downloadProxies = await this.loadDownloadProxies();
+    this.$bvModal.show('modal-1');
   }
 
-  async removeBucket(info: DerivateInfo): Promise<void> {
+  async loadDownloadProxies(): Promise<string[]> {
+    const response = await getDownloadProxies(this.baseUrl, this.token);
+    if (!response.ok) {
+      console.error('Error while loading download proxies');
+      return [];
+    }
+    const proxies: DownloadProxy[] = await response.json();
+    return proxies.map((proxy) => proxy.id);
+  }
+
+  async removeBucket(derivate: StoreDerivate): Promise<void> {
     this.showDeleteBucketError = false;
     try {
-      const resp = await removeStore(this.baseUrl, this.objectId, info.id, this.token);
+      const resp = await deleteDerivate(this.baseUrl, this.objectId, derivate.id, this.token);
       if (resp.ok) {
-        this.loadContents();
-        this.$bvModal.hide('modal-2');
+        window.location.reload();
       } else {
         this.showDeleteBucketError = true;
-        this.deleteErrorMessage = await resp.text();
+        this.deleteErrorMessage = await getErrorMessage(resp);
       }
     } catch (e) {
       this.showDeleteBucketError = true;
@@ -276,16 +323,21 @@ export default class FileBrowser extends Vue {
     }
   }
 
-  async saveBucket(bucketSettings: S3BucketSettings): Promise<void> {
+  async saveBucket(bucketSettings: S3BucketSettings, downloadProxy: string | null): Promise<void> {
     this.showAddBucketError = false;
     try {
-      const resp = await saveS3Bucket(this.baseUrl, this.objectId, bucketSettings, this.token);
+      const resp = await createS3Store(
+        this.baseUrl,
+        this.objectId,
+        bucketSettings,
+        downloadProxy,
+        this.token,
+      );
       if (resp.ok) {
-        this.$bvModal.hide('modal-1');
-        this.loadContents();
+        window.location.reload();
       } else {
         this.showAddBucketError = true;
-        this.addBucketErrorMessage = await resp.text();
+        this.addBucketErrorMessage = await getErrorMessage(resp);
       }
     } catch (e) {
       this.showAddBucketError = true;

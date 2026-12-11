@@ -1,40 +1,105 @@
-import { S3BucketSettings, Token } from '@/model';
+/*
+* This file is part of ***  M y C o R e  ***
+* See http://www.mycore.de/ for details.
+*
+* MyCoRe is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+*
+* MyCoRe is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+* GNU General Public License for more details.
+*
+* You should have received a copy of the GNU General Public License
+* along with MyCoRe.  If not, see <http://www.gnu.org/licenses/>.
+*/
 
-export const saveS3Bucket = (
-  baseUrl: string,
-  objectId: string,
-  bucketSettings: S3BucketSettings,
-  token?: Token,
-) => fetch(`${baseUrl}api/v2/es/${objectId}/add/s3/`, {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json',
-    Authorization: `${token?.tokenType} ${token?.accessToken}`,
-  },
-  body: JSON.stringify(bucketSettings),
-});
+import { S3BucketSettings, Token, TokenResponse } from '@/model';
 
-export const removeStore = (
+const getObjectUrl = (baseUrl: string, objectId: string) => `${baseUrl}api/v2/objects/${objectId}`;
+
+const getStoreUrl = (baseUrl: string, objectId: string, derivateId: string) => (
+  `${getObjectUrl(baseUrl, objectId)}/derivates/${derivateId}/external`
+);
+
+const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
+
+const getAuthorization = (token?: Token) => `${token?.tokenType} ${token?.accessToken}`;
+
+export const getErrorMessage = async (response: Response): Promise<string> => {
+  try {
+    const error = await response.json();
+    return [error.message, error.detail].filter((m) => m).join(': ');
+  } catch (e) {
+    return response.statusText;
+  }
+};
+
+export const deleteDerivate = (
   baseUrl: string,
   objectId: string,
   derivateId: string,
   token?: Token,
-) => fetch(`${baseUrl}api/v2/objects/${objectId}/derivates/${derivateId}`, {
+) => fetch(`${getObjectUrl(baseUrl, objectId)}/derivates/${derivateId}`, {
   method: 'DELETE',
   headers: {
-    'Content-Type': 'application/json',
-    Authorization: `${token?.tokenType} ${token?.accessToken}`,
+    Authorization: getAuthorization(token),
   },
 });
 
-export const getInfo = (
+export const createS3Store = (
   baseUrl: string,
   objectId: string,
+  bucketSettings: S3BucketSettings,
+  downloadProxy: string | null,
   token?: Token,
-) => fetch(`${baseUrl}api/v2/es/${objectId}/info/`, {
+) => fetch(`${getObjectUrl(baseUrl, objectId)}/external`, {
+  method: 'POST',
   headers: {
     'Content-Type': 'application/json',
-    Authorization: `${token?.tokenType} ${token?.accessToken}`,
+    Authorization: getAuthorization(token),
+  },
+  body: JSON.stringify({
+    type: 's3',
+    settings: bucketSettings,
+    downloadProxy,
+    title: bucketSettings.bucket,
+  }),
+});
+
+export const getStore = (
+  baseUrl: string,
+  objectId: string,
+  derivateId: string,
+  token?: Token,
+) => fetch(getStoreUrl(baseUrl, objectId, derivateId), {
+  headers: {
+    Accept: 'application/json',
+    Authorization: getAuthorization(token),
+  },
+});
+
+export const getStoreSettings = (
+  baseUrl: string,
+  objectId: string,
+  derivateId: string,
+  token?: Token,
+) => fetch(`${getStoreUrl(baseUrl, objectId, derivateId)}/settings`, {
+  headers: {
+    Accept: 'application/json',
+    Authorization: getAuthorization(token),
+  },
+});
+
+export const getDownloadProxies = (
+  baseUrl: string,
+  token?: Token,
+) => fetch(`${baseUrl}api/v2/external/download-proxies`, {
+  headers: {
+    Accept: 'application/json',
+    Authorization: getAuthorization(token),
   },
 });
 
@@ -44,9 +109,9 @@ export const getDownloadToken = (
   derivateId: string,
   path: string,
   token?: Token,
-) => fetch(`${baseUrl}api/v2/es/${objectId}/download/${btoa(derivateId)}/${btoa(path)}`, {
+) => fetch(`${getStoreUrl(baseUrl, objectId, derivateId)}/download-url/${encodePath(path)}`, {
   headers: {
-    Authorization: `${token?.tokenType} ${token?.accessToken}`,
+    Authorization: getAuthorization(token),
   },
 });
 
@@ -57,15 +122,46 @@ export const listDirectory = (
   path?: string,
   token?: Token,
 ) => {
-  const url = (path !== undefined) ? `${baseUrl}api/v2/es/${objectId}/list/${btoa(derivateId)}/${btoa(path)}`
-    : `${baseUrl}api/v2/es/${objectId}/list/${btoa(derivateId)}`;
+  const contentsUrl = `${getStoreUrl(baseUrl, objectId, derivateId)}/contents`;
+  const url = path ? `${contentsUrl}/${encodePath(path)}` : contentsUrl;
   return fetch(url, {
     headers: {
-      Authorization: `${token?.tokenType} ${token?.accessToken}`,
+      Accept: 'application/json',
+      Authorization: getAuthorization(token),
     },
   });
 };
 
-export const getJWT = (baseUrl: string) => fetch(`${baseUrl}rsc/jwt`, {
+const getJWT = (baseUrl: string) => fetch(`${baseUrl}rsc/jwt`, {
   credentials: 'include',
 });
+
+const fetchToken = async (baseUrl: string): Promise<Token | undefined> => {
+  if (process.env.NODE_ENV !== 'production') {
+    return {
+      tokenType: 'Basic',
+      accessToken: 'YWRtaW5pc3RyYXRvcjphbGxlc3dpcmRndXQ=',
+    };
+  }
+  const resp = await getJWT(baseUrl);
+  if (resp.ok) {
+    const tokenResponse: TokenResponse = await resp.json();
+    if (tokenResponse.login_success) {
+      return {
+        tokenType: tokenResponse.token_type,
+        accessToken: tokenResponse.access_token,
+      };
+    }
+  }
+  console.error('Error while fetching JWT');
+  return undefined;
+};
+
+let tokenPromise: Promise<Token | undefined> | undefined;
+
+export const loadToken = (baseUrl: string): Promise<Token | undefined> => {
+  if (tokenPromise === undefined) {
+    tokenPromise = fetchToken(baseUrl);
+  }
+  return tokenPromise;
+};

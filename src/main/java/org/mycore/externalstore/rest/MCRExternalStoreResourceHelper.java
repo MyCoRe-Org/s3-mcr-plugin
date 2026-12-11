@@ -22,32 +22,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.EnumSet;
-import java.util.List;
-import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.mycore.access.MCRAccessManager;
-import org.mycore.datamodel.metadata.MCRMetaLangText;
-import org.mycore.datamodel.metadata.MCRMetadataManager;
-import org.mycore.datamodel.metadata.MCRObject;
 import org.mycore.datamodel.metadata.MCRObjectID;
-import org.mycore.externalstore.MCRExternalStore;
 import org.mycore.externalstore.MCRExternalStoreConstants;
 import org.mycore.externalstore.MCRExternalStoreService;
-import org.mycore.externalstore.MCRExternalStoreServiceUtils;
-import org.mycore.externalstore.exception.MCRExternalStoreException;
+import org.mycore.externalstore.exception.MCRExternalStoreUnavailableException;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
-import org.mycore.externalstore.rest.dto.MCRDerivateInfoDto;
-import org.mycore.externalstore.rest.dto.MCRDerivateTitleDto;
 import org.mycore.externalstore.rest.dto.MCRExternalStoreFileInfoDto;
-import org.mycore.externalstore.rest.dto.MCRExternalStoreS3SettingsDto;
-import org.mycore.externalstore.rest.dto.MCRExternalStoreSettingsDto;
-import org.mycore.externalstore.s3.MCRExternalStoreS3Provider;
 import org.mycore.externalstore.util.MCRExternalStoreUtils;
-import org.mycore.services.i18n.MCRTranslation;
+import org.mycore.restapi.v2.MCRErrorResponse;
 
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response;
@@ -58,7 +43,19 @@ import jakarta.ws.rs.core.StreamingOutput;
  */
 public class MCRExternalStoreResourceHelper {
 
-    private static final Logger LOGGER = LogManager.getLogger();
+    /**
+     * Privilege to create stores and to manage their settings and download proxies.
+     */
+    public static final String MANAGE_PRIVILEGE = "manage-external-stores";
+
+    /**
+     * Checks if the current user has the privilege to manage stores.
+     *
+     * @return true if the current user has the privilege
+     */
+    protected static boolean hasManagePrivilege() {
+        return MCRAccessManager.checkPermission(MANAGE_PRIVILEGE);
+    }
 
     /**
      * Returns an input stream response with file specified by path.
@@ -101,72 +98,45 @@ public class MCRExternalStoreResourceHelper {
     }
 
     /**
-     * Returns a list of {@link MCRDerivateInfoDto} elements by object id.
+     * Returns the error for a store which is not available with given settings.
+     * <p>
+     * The reason is not returned, otherwise the connection test could be used to probe hosts, e.g. in the internal
+     * network. The store provider logs it.
      *
-     * @param objectId object id
-     * @return list of derivate info dto elements
+     * @param cause cause
+     * @return error with status 400
      */
-    protected static List<MCRDerivateInfoDto> listDerivateInformations(MCRObjectID objectId) {
-        return listStoreDerivates(objectId).stream()
-            .map(MCRObjectID::getInstance)
-            .map(MCRMetadataManager::retrieveMCRDerivate)
-            .map(der -> {
-                // read only, see MCRExternalStoreResource#ensureDerivateReadPermission
-                final boolean canView = MCRAccessManager.checkPermission(der.getId(),
-                    MCRAccessManager.PERMISSION_READ);
-                final boolean canDelete = MCRAccessManager.checkPermission(der.getId(),
-                    MCRAccessManager.PERMISSION_DELETE);
-                final boolean canEdit = MCRAccessManager.checkPermission(der.getId(),
-                    MCRAccessManager.PERMISSION_WRITE);
-
-                final List<MCRDerivateTitleDto> titles = der.getDerivate().getTitles().stream()
-                    .sorted((t1, t2) -> getLanguageValue(t2) - getLanguageValue(t1))
-                    .map(title -> new MCRDerivateTitleDto(title.getText(),
-                        title.getLang(),
-                        title.getForm()))
-                    .collect(Collectors.toList());
-
-                final MCRExternalStoreSettingsDto settings = canEdit ? getSettingsDto(der.getId()) : null;
-                return new MCRDerivateInfoDto(der.getId().toString(), titles, settings, canView, canDelete, canEdit);
-            })
-            .collect(Collectors.toList());
-    }
-
-    private static MCRExternalStoreSettingsDto getSettingsDto(MCRObjectID derivateId) {
-        try {
-            return toSettingsDto(MCRExternalStoreService.getInstance().getStore(derivateId));
-        } catch (MCRExternalStoreException e) {
-            // a broken store must not break the listing of the other stores
-            LOGGER.warn("Cannot load settings of store {}", derivateId, e);
-            return null;
-        }
+    protected static WebApplicationException unavailableStoreError(MCRExternalStoreUnavailableException cause) {
+        return MCRErrorResponse.ofStatusCode(Response.Status.BAD_REQUEST.getStatusCode())
+            .withMessage("Store is not available with given settings").withCause(cause).toException();
     }
 
     /**
-     * Maps the settings of a store to a dto, which contains only settings that may be exposed.
+     * Returns an error with a status and a message.
      *
-     * @param store the store
-     * @return settings dto or null if the store type is not supported
+     * @param status status
+     * @param message message
+     * @return error
      */
-    protected static MCRExternalStoreSettingsDto toSettingsDto(MCRExternalStore store) {
-        if (store.getStoreProvider() instanceof MCRExternalStoreS3Provider) {
-            return MCRExternalStoreS3SettingsDto.fromMap(store.getStoreSettings());
-        }
-        return null;
+    protected static WebApplicationException error(int status, String message) {
+        return MCRErrorResponse.ofStatusCode(status).withMessage(message).toException();
     }
 
     /**
-     * Returns a list of objects derivate id elements which are store classified.
+     * Returns an error with a status, a message and a cause. The message of the cause is only returned for client
+     * errors, server errors are logged.
      *
-     * @param objectId the object id
-     * @return list of derivate id elements
+     * @param status status
+     * @param message message
+     * @param cause cause
+     * @return error
      */
-    protected static List<String> listStoreDerivates(MCRObjectID objectId) {
-        final MCRObject object = MCRMetadataManager.retrieveMCRObject(objectId);
-        return MCRExternalStoreServiceUtils.listExternalStoreDerivateIds(object);
+    protected static WebApplicationException error(int status, String message, Throwable cause) {
+        final MCRErrorResponse response = MCRErrorResponse.ofStatusCode(status).withMessage(message).withCause(cause);
+        if (status < Response.Status.INTERNAL_SERVER_ERROR.getStatusCode()) {
+            response.withDetail(cause.getMessage());
+        }
+        return response.toException();
     }
 
-    private static int getLanguageValue(MCRMetaLangText t1) {
-        return Objects.equals(MCRTranslation.getCurrentLocale().getLanguage(), t1.getLang()) ? 1 : 0;
-    }
 }

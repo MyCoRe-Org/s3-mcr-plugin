@@ -122,14 +122,6 @@ public class MCRExternalStoreEventHandler extends MCREventHandlerBase {
             LOGGER.debug("Path: {} is no located in external store classified derivate", path);
             return;
         }
-        String type;
-        try {
-            type = MCRExternalStoreServiceUtils.getStoreType(derivate);
-            LOGGER.debug("detected type: {}", type);
-        } catch (MCRExternalStoreException e) {
-            LOGGER.error(e);
-            return;
-        }
         LOGGER.debug("Found store specific file");
         if (MCRExternalStoreServiceUtils.checkPathIsFileInfosFile(path)) {
             addFileInfosToIndex(derivateId, path);

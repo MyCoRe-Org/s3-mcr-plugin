@@ -117,24 +117,16 @@
         </b-tooltip>
       </div>
       <hr>
-      <div id="useDownloadProxy" class="form-check form-group">
-        <input id="useDownloadProxy" v-model="bucketSettings.useDownloadProxy"
-          class="form-check-input" type="checkbox">
-        <label class="form-check-label" for="useDownloadProxy">
-          {{ i18n.useDownloadProxy }}
+      <div v-if="downloadProxies.length > 0" class="form-group">
+        <label for="downloadProxy">
+          {{ i18n.downloadProxy }}
         </label>
-        <b-tooltip target="useDownloadProxy" placement="left" triggers="focus hover">
-          {{ i18n.helpUseDownloadProxy }}
-        </b-tooltip>
-      </div>
-      <div class="form-group">
-        <label for="customDownloadProxyUrl">
-          {{ i18n.customDownloadProxyUrl }}
-        </label>
-        <input id="customDownloadProxyUrl" v-model="bucketSettings.customDownloadProxyUrl"
-          class="form-control" :disabled="!bucketSettings.useDownloadProxy" type="text">
-        <b-tooltip target="customDownloadProxyUrl" placement="left" triggers="hover focus">
-          {{ i18n.helpCustomDownloadProxyUrl }}
+        <select id="downloadProxy" v-model="downloadProxy" class="form-control">
+          <option :value="null">{{ i18n.noDownloadProxy }}</option>
+          <option v-for="proxy in downloadProxies" :key="proxy" :value="proxy">{{ proxy }}</option>
+        </select>
+        <b-tooltip target="downloadProxy" placement="left" triggers="hover focus">
+          {{ i18n.helpDownloadProxy }}
         </b-tooltip>
       </div>
       <button class="btn btn-primary" type="submit" v-on:click="save()">
@@ -145,7 +137,7 @@
 </template>
 
 <script lang="ts">
-import { Component, Vue, Watch } from 'vue-property-decorator';
+import { Component, Prop, Vue } from 'vue-property-decorator';
 import { S3BucketSettings } from '@/model';
 import I18n from '@/i18n';
 import { BTooltip } from 'bootstrap-vue';
@@ -156,6 +148,13 @@ import { BTooltip } from 'bootstrap-vue';
   },
 })
 export default class NewS3FileSystemForm extends Vue {
+  @Prop({
+    default: () => [],
+  })
+  downloadProxies!: string[];
+
+  downloadProxy: string | null = null;
+
   i18n: Record<string, string> = {
     save: '',
     chooseProtocol: '',
@@ -165,8 +164,8 @@ export default class NewS3FileSystemForm extends Vue {
     scretKey: '',
     pathStyleAccess: '',
     directory: '',
-    useDownloadProxy: '',
-    customDownloadProxyUrl: '',
+    downloadProxy: '',
+    noDownloadProxy: '',
     validationOk: '',
     validationEndpointFail: '',
     validationBucketFail: '',
@@ -180,8 +179,7 @@ export default class NewS3FileSystemForm extends Vue {
     helpProtocol: '',
     helpDirectory: '',
     helpPathStyleAccess: '',
-    helpUseDownloadProxy: '',
-    helpCustomDownloadProxyUrl: '',
+    helpDownloadProxy: '',
   };
 
   bucketSettings: S3BucketSettings = {
@@ -192,8 +190,6 @@ export default class NewS3FileSystemForm extends Vue {
     accessKey: '',
     pathStyleAccess: true,
     directory: undefined,
-    useDownloadProxy: false,
-    customDownloadProxyUrl: undefined,
   }
 
   isValid = {
@@ -206,11 +202,6 @@ export default class NewS3FileSystemForm extends Vue {
 
   async created(): Promise<void> {
     await I18n.loadToObject(this.i18n);
-  }
-
-  @Watch('bucketSettings.useDownloadProxy')
-  useDownloadProxyChanged(): void {
-    this.bucketSettings.customDownloadProxyUrl = undefined;
   }
 
   save(): void {
@@ -232,7 +223,7 @@ export default class NewS3FileSystemForm extends Vue {
         && this.isValid.protocol.valid
         && this.isValid.secretKey.valid
         && this.isValid.accessKey.valid) {
-      this.$emit('saveBucket', this.bucketSettings);
+      this.$emit('saveBucket', this.bucketSettings, this.downloadProxy);
     }
   }
 
@@ -245,9 +236,8 @@ export default class NewS3FileSystemForm extends Vue {
       accessKey: '',
       pathStyleAccess: true,
       directory: undefined,
-      useDownloadProxy: false,
-      customDownloadProxyUrl: undefined,
     };
+    this.downloadProxy = null;
   }
 }
 </script>

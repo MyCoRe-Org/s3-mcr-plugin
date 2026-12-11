@@ -18,13 +18,18 @@
 
 package org.mycore.externalstore;
 
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mycore.datamodel.metadata.MCRMetadataManager;
 import org.mycore.datamodel.metadata.MCRObjectID;
+import org.mycore.externalstore.model.MCRExternalStoreIndexStatus;
 import org.mycore.services.queuedjob.MCRJob;
 import org.mycore.services.queuedjob.MCRJobAction;
+import org.mycore.services.queuedjob.MCRJobStatus;
 
 /**
  * A {@link MCRJobAction} which creates and saves job info.
@@ -59,6 +64,38 @@ public class MCRExternalStoreCreateInfoJobAction extends MCRJobAction {
         return job;
     }
 
+    /**
+     * Returns the job parameters for a store derivate.
+     *
+     * @param derivateId derivate id
+     * @return job parameters
+     */
+    public static Map<String, String> getParameters(MCRObjectID derivateId) {
+        return Map.of(DERIVATE_ID, derivateId.toString());
+    }
+
+    /**
+     * Derives the status of the file infos of a store from its jobs.
+     * <p>
+     * A job with status {@link MCRJobStatus#ERROR} is retried, so the store is pending.
+     *
+     * @param jobs jobs of the store ordered by creation date
+     * @return status
+     */
+    public static MCRExternalStoreIndexStatus getIndexStatus(List<MCRJob> jobs) {
+        if (jobs.stream().map(MCRJob::getStatus).anyMatch(MCRExternalStoreCreateInfoJobAction::isPending)) {
+            return MCRExternalStoreIndexStatus.PENDING;
+        }
+        if (!jobs.isEmpty() && jobs.get(jobs.size() - 1).getStatus() == MCRJobStatus.MAX_TRIES) {
+            return MCRExternalStoreIndexStatus.FAILED;
+        }
+        return MCRExternalStoreIndexStatus.READY;
+    }
+
+    private static boolean isPending(MCRJobStatus status) {
+        return status == MCRJobStatus.NEW || status == MCRJobStatus.PROCESSING || status == MCRJobStatus.ERROR;
+    }
+
     @Override
     public boolean isActivated() {
         return true;
@@ -72,6 +109,10 @@ public class MCRExternalStoreCreateInfoJobAction extends MCRJobAction {
     @Override
     public void execute() throws ExecutionException {
         final MCRObjectID derivateId = getDerivateId();
+        if (!MCRMetadataManager.exists(derivateId)) {
+            LOGGER.info("Skipping external store {}, it has been deleted", derivateId);
+            return;
+        }
         LOGGER.debug("Embedding external store to {}", derivateId);
         try {
             MCRExternalStoreService.createStoreInfo(derivateId);

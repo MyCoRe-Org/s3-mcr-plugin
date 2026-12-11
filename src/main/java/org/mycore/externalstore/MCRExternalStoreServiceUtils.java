@@ -25,10 +25,6 @@ import java.util.Objects;
 import org.mycore.datamodel.classifications2.MCRCategoryID;
 import org.mycore.datamodel.metadata.MCRDerivate;
 import org.mycore.datamodel.metadata.MCRMetaClassification;
-import org.mycore.datamodel.metadata.MCRMetaLink;
-import org.mycore.datamodel.metadata.MCRMetadataManager;
-import org.mycore.datamodel.metadata.MCRObject;
-import org.mycore.datamodel.metadata.MCRObjectID;
 import org.mycore.datamodel.niofs.MCRPath;
 import org.mycore.externalstore.exception.MCRExternalStoreException;
 import org.mycore.externalstore.exception.MCRExternalStoreNotExistsException;
@@ -39,71 +35,55 @@ import org.mycore.externalstore.exception.MCRExternalStoreNotExistsException;
 public class MCRExternalStoreServiceUtils {
 
     /**
-     * Checks if {@link MCRMetaClassification} is a store service classification.
+     * Checks if {@link MCRMetaClassification} is the derivate type of a store.
      *
      * @param clazz classification
-     * @return true if classification is a store service classification
+     * @return true if classification is the derivate type of a store
      */
     public static boolean checkExternalStoreClassification(MCRMetaClassification clazz) {
         return Objects.equals(MCRExternalStoreService.CLASSIFICATION_ID, clazz.getClassId())
-            && clazz.getCategId().startsWith(MCRExternalStoreService.CLASSIFICATION_CATEGORY_ID_PREFIX);
+            && isExternalStoreCategory(clazz.getCategId());
     }
 
     /**
-     * Checks if {@link MCRCategoryID} is a store service category.
+     * Checks if {@link MCRCategoryID} is the derivate type of a store.
      *
-     * @param categoryId classification
-     * @return true if category is a store service category
+     * @param categoryId category id
+     * @return true if category is the derivate type of a store
      */
     public static boolean checkExternalStoreClassification(MCRCategoryID categoryId) {
         return Objects.equals(MCRExternalStoreService.CLASSIFICATION_ID, categoryId.getRootID())
-            && categoryId.getId().startsWith(MCRExternalStoreService.CLASSIFICATION_CATEGORY_ID_PREFIX);
+            && isExternalStoreCategory(categoryId.getId());
+    }
+
+    private static boolean isExternalStoreCategory(String categoryId) {
+        return MCRExternalStoreService.CLASSIFICATION_CATEGORY_ID.equals(categoryId)
+            || categoryId.startsWith(MCRExternalStoreService.LEGACY_CLASSIFICATION_CATEGORY_ID_PREFIX);
     }
 
     /**
-     * Returns a list of derivate id elements which are external store classified for an object.
-     *
-     * @param object object
-     * @return list of derivate id elements
-     */
-    public static List<String> listExternalStoreDerivateIds(MCRObject object) {
-        return object.getStructure().getDerivates().stream()
-            .filter(der -> der.getClassifications().stream()
-                .anyMatch(MCRExternalStoreServiceUtils::checkExternalStoreClassification))
-            .map(MCRMetaLink::getXLinkHref).toList();
-    }
-
-    /**
-     * Returns the store type of an {@link MCRDerivate}.
+     * Returns the store type of a store, which was created before the type was part of the settings. Its derivate
+     * type is {@code derivate_types:external_store_<type>}.
      *
      * @param derivate derivate
      * @return store type
-     * @throws MCRExternalStoreException if store type cannot be determined
+     * @throws MCRExternalStoreNotExistsException if the derivate has no such derivate type
+     * @throws MCRExternalStoreException if the derivate has more than one such derivate type
      */
-    public static String getStoreType(MCRDerivate derivate) {
-        final List<String> types
-            = derivate.getDerivate().getClassifications().stream().map(MCRMetaClassification::getCategId).toList();
+    public static String getLegacyStoreType(MCRDerivate derivate) {
+        final List<String> types = derivate.getDerivate().getClassifications().stream()
+            .filter(c -> Objects.equals(MCRExternalStoreService.CLASSIFICATION_ID, c.getClassId()))
+            .map(MCRMetaClassification::getCategId)
+            .filter(c -> c.startsWith(MCRExternalStoreService.LEGACY_CLASSIFICATION_CATEGORY_ID_PREFIX))
+            .toList();
         if (types.isEmpty()) {
             throw new MCRExternalStoreNotExistsException("Type does not exist");
         } else if (types.size() > 1) {
             throw new MCRExternalStoreException("Type is not unique");
         } else {
-            return types.getFirst().substring(MCRExternalStoreService.CLASSIFICATION_CATEGORY_ID_PREFIX.length());
+            return types.getFirst()
+                .substring(MCRExternalStoreService.LEGACY_CLASSIFICATION_CATEGORY_ID_PREFIX.length());
         }
-    }
-
-    /**
-     * Returns the store type of a {@link MCRDerivate}.
-     *
-     * @param derivateId derivate id
-     * @return store type
-     * @throws MCRExternalStoreNotExistsException if store type cannot be determined
-     */
-    public static String getStoreType(MCRObjectID derivateId) {
-        if (!MCRMetadataManager.exists(derivateId)) {
-            throw new MCRExternalStoreNotExistsException("Derivate does not exist");
-        }
-        return getStoreType(MCRMetadataManager.retrieveMCRDerivate(derivateId));
     }
 
     /**

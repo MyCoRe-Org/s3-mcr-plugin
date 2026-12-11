@@ -18,48 +18,52 @@
 
 package org.mycore.externalstore.rest.dto;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
-import org.mycore.externalstore.MCRExternalStore;
 import org.mycore.externalstore.s3.MCRExternalStoreS3Settings;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
- * Dto for S3 store settings without secret key.
+ * Dto for S3 store settings, the secret key can only be written.
  *
  * @param protocol protocol
  * @param endpoint endpoint
  * @param bucket bucket
  * @param accessKey access key
+ * @param secretKey secret key, only written
  * @param signingRegion signing region
  * @param pathStyleAccess path style access
  * @param directory directory
- * @param useDownloadProxy use download proxy
- * @param customDownloadProxyUrl custom download proxy url
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record MCRExternalStoreS3SettingsDto(@JsonProperty("protocol") String protocol,
     @JsonProperty("endpoint") String endpoint, @JsonProperty("bucket") String bucket,
-    @JsonProperty("accessKey") String accessKey, @JsonProperty("signingRegion") String signingRegion,
-    @JsonProperty("pathStyleAccess") String pathStyleAccess, @JsonProperty("directory") String directory,
-    @JsonProperty("useDownloadProxy") String useDownloadProxy,
-    @JsonProperty("customDownloadProxyUrl") String customDownloadProxyUrl) implements MCRExternalStoreSettingsDto {
+    @JsonProperty("accessKey") String accessKey,
+    @JsonProperty(value = "secretKey", access = JsonProperty.Access.WRITE_ONLY) String secretKey,
+    @JsonProperty("signingRegion") String signingRegion,
+    @JsonProperty("pathStyleAccess") Boolean pathStyleAccess,
+    @JsonProperty("directory") String directory) implements MCRExternalStoreSettingsDto {
 
-    /**
-     * Creates dto from store settings.
-     *
-     * @param settings store settings
-     * @return dto
-     */
-    public static MCRExternalStoreS3SettingsDto fromMap(Map<String, String> settings) {
-        return new MCRExternalStoreS3SettingsDto(settings.get(MCRExternalStoreS3Settings.PROTOCOL),
-            settings.get(MCRExternalStoreS3Settings.ENDPOINT), settings.get(MCRExternalStoreS3Settings.BUCKET),
-            settings.get(MCRExternalStoreS3Settings.ACCESS_KEY),
-            settings.get(MCRExternalStoreS3Settings.SIGNING_REGION),
-            settings.get(MCRExternalStoreS3Settings.PATH_STYLE_ACCESS),
-            settings.get(MCRExternalStoreS3Settings.DIRECTORY), settings.get(MCRExternalStore.USE_DOWNLOAD_PROXY),
-            settings.get(MCRExternalStore.CUSTOM_DOWNLOAD_PROXY_URL));
+    @Override
+    public Map<String, String> toSettings() {
+        final Map<String, String> settings = new LinkedHashMap<>();
+        put(settings, MCRExternalStoreS3Settings.PROTOCOL, protocol);
+        put(settings, MCRExternalStoreS3Settings.ENDPOINT, endpoint);
+        put(settings, MCRExternalStoreS3Settings.BUCKET, bucket);
+        put(settings, MCRExternalStoreS3Settings.ACCESS_KEY, accessKey);
+        put(settings, MCRExternalStoreS3Settings.SECRET_KEY, secretKey);
+        put(settings, MCRExternalStoreS3Settings.SIGNING_REGION, signingRegion);
+        put(settings, MCRExternalStoreS3Settings.PATH_STYLE_ACCESS, pathStyleAccess);
+        put(settings, MCRExternalStoreS3Settings.DIRECTORY, directory);
+        return settings;
+    }
+
+    private static void put(Map<String, String> settings, String key, Object value) {
+        if (value != null) {
+            settings.put(key, value.toString());
+        }
     }
 }

@@ -18,20 +18,24 @@
 
 package org.mycore.externalstore.rest;
 
+import static org.mycore.restapi.v2.MCRRestAuthorizationFilter.PARAM_DERID;
+import static org.mycore.restapi.v2.MCRRestAuthorizationFilter.PARAM_DER_PATH;
+import static org.mycore.externalstore.rest.MCRExternalStoreResourceHelper.error;
+import static org.mycore.externalstore.rest.MCRExternalStoreResourceHelper.unavailableStoreError;
+import static org.mycore.restapi.v2.MCRRestAuthorizationFilter.PARAM_MCRID;
+
+import java.net.URI;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.Optional;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.mycore.access.MCRAccessManager;
-import org.mycore.common.config.MCRConfiguration2;
-import org.mycore.datamodel.metadata.MCRMetadataManager;
 import org.mycore.datamodel.metadata.MCRObjectID;
 import org.mycore.externalstore.MCRExternalStore;
 import org.mycore.externalstore.MCRExternalStoreConstants;
+import org.mycore.externalstore.MCRExternalStoreDownloadProxies;
 import org.mycore.externalstore.MCRExternalStoreService;
 import org.mycore.externalstore.exception.MCRExternalStoreException;
 import org.mycore.externalstore.exception.MCRExternalStoreIntegrityViolationException;
@@ -40,216 +44,315 @@ import org.mycore.externalstore.index.MCRExternalStoreInfoIndex;
 import org.mycore.externalstore.index.MCRExternalStoreInfoIndexManager;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo.FileFlag;
-import org.mycore.externalstore.rest.dto.MCRDerivateInfoDto;
-import org.mycore.externalstore.rest.dto.MCRDerivateInfosDto;
+import org.mycore.externalstore.model.MCRExternalStoreIndexStatus;
+import org.mycore.externalstore.rest.dto.MCRDownloadProxyDto;
+import org.mycore.externalstore.rest.dto.MCRDownloadUrlDto;
 import org.mycore.externalstore.rest.dto.MCRExternalStoreFileInfoDto;
+import org.mycore.externalstore.rest.dto.MCRExternalStoreSettingsDto;
+import org.mycore.externalstore.rest.dto.MCRStoreDto;
+import org.mycore.frontend.jersey.MCRCacheControl;
 import org.mycore.restapi.annotations.MCRRequireTransaction;
+import org.mycore.restapi.v2.MCRRestAuthorizationFilter;
+import org.mycore.restapi.v2.MCRRestDerivates;
 
-import jakarta.ws.rs.BadRequestException;
+import com.fasterxml.jackson.databind.JsonNode;
+
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
-import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.GET;
-import jakarta.ws.rs.InternalServerErrorException;
-import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.CacheControl;
+import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
 /**
- * Provides external store rest resource.
+ * Provides the external store of a derivate as rest resource.
+ * <p>
+ * The content of a store derivate is in an external store, e.g. an S3 bucket. The path parameters are named like in
+ * {@link MCRRestAuthorizationFilter}, so the filter also checks the base permissions on the derivate.
  */
-@Path("es/")
+@Path("objects/{" + PARAM_MCRID + "}/derivates/{" + PARAM_DERID + "}/external")
 public class MCRExternalStoreResource {
 
-    private static final String PARAM_OBJ_ID = "object_id";
+    private static final Logger LOGGER = LogManager.getLogger();
 
-    private static final String PARAM_DER_ID = "derivate_id";
+    private static final String PATH_PARAM_PATH = "{" + PARAM_DER_PATH + ":(/[^/]+)*}";
 
-    private static final String PARAM_STORE_TYPE = "store_type";
+    private static final String PATH_PARAM_FILE_PATH = "{" + PARAM_DER_PATH + ":(/[^/]+)+}";
 
-    private static final String PARAM_PATH = "path";
-
-    private static final String CREATE_DERIVATE_PERMISSION = "create-derivate";
-
-    private static final Optional<String> DOWNLOD_PROXY_URL
-        = MCRConfiguration2.getString(MCRExternalStoreConstants.PROPERTY_PREFIX + "ProxyServlet.Url");
+    private static final String HEADER_TOTAL_COUNT = "X-Total-Count";
 
     private static final MCRExternalStoreInfoIndex INDEX = MCRExternalStoreInfoIndexManager.getInfoIndex();
 
+    @PathParam(PARAM_MCRID)
+    private MCRObjectID objectId;
+
+    @PathParam(PARAM_DERID)
+    private MCRObjectID derivateId;
+
+    @Context
+    private HttpHeaders httpHeaders;
+
     /**
-     * Returns derivate info for object.
+     * Returns the store of the derivate.
      *
-     * @param objectId object id
-     * @return derivate infos dto
+     * @return store dto
      */
     @GET
-    @Path("{" + PARAM_OBJ_ID + "}/info")
     @Produces(MediaType.APPLICATION_JSON)
-    public MCRDerivateInfosDto listInfo(@PathParam(PARAM_OBJ_ID) MCRObjectID objectId) {
-        ensureObjectExists(objectId);
-        if (!MCRAccessManager.checkPermission(objectId, MCRAccessManager.PERMISSION_READ)) {
-            throw new ForbiddenException();
-        }
-        final List<MCRDerivateInfoDto> derivateInfos = MCRExternalStoreResourceHelper
-            .listDerivateInformations(objectId);
-        final boolean canCreateStore = checkCreateStorePermission(objectId.toString());
-        return new MCRDerivateInfosDto(derivateInfos, canCreateStore);
+    public MCRStoreDto getStore() {
+        ensureStoreExists();
+        ensureDerivateReadPermission();
+        final MCRExternalStore store = loadStore();
+        final String downloadProxy = canManageStore() ? store.getDownloadProxy() : null;
+        return new MCRStoreDto(store.getStoreType(), MCRExternalStoreService.getIndexStatus(derivateId),
+            downloadProxy);
     }
 
     /**
-     * Creates external store for object with store settings.
+     * Returns the settings of a store without secrets.
      *
-     * @param objectId object id
-     * @param storeType store type
-     * @param storeProviderSettings map over store settings
-     * @return response
+     * @return settings dto
      */
-    @POST
-    @Path("{" + PARAM_OBJ_ID + "}/add/{" + PARAM_STORE_TYPE + "}/")
+    @GET
+    @Path("settings")
+    @Produces(MediaType.APPLICATION_JSON)
+    public MCRExternalStoreSettingsDto getStoreSettings() {
+        ensureStoreExists();
+        ensureManagePermission();
+        final MCRExternalStore store = loadStore();
+        final String storeType = store.getStoreType();
+        if (!MCRExternalStoreSettingsMapper.isSupported(storeType)) {
+            throw error(Response.Status.NOT_FOUND.getStatusCode(),
+                "Settings of store type " + storeType + " are not available");
+        }
+        return MCRExternalStoreSettingsMapper.toSettingsDto(storeType, store.getStoreSettings())
+            .orElseThrow(() -> error(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode(),
+                "Settings of " + derivateId + " cannot be read, they have to be replaced"));
+    }
+
+    /**
+     * Replaces the settings of a store, e.g. after the store has moved. The file infos are kept, so a download is
+     * only possible if the file in the store is unchanged.
+     * <p>
+     * The settings are replaced completely, so secrets have to be sent again. Otherwise, the stored secrets could be
+     * used for another store, e.g. another bucket, by a user who does not know them.
+     *
+     * @param settings store settings
+     * @return response with status 204
+     */
+    @PUT
+    @Path("settings")
     @Consumes(MediaType.APPLICATION_JSON)
     @MCRRequireTransaction
-    public Response createStore(@PathParam(PARAM_OBJ_ID) MCRObjectID objectId,
-        @PathParam(PARAM_STORE_TYPE) String storeType, Map<String, String> storeProviderSettings) {
-        ensureObjectExists(objectId);
-        if (!checkCreateStorePermission(objectId.toString())) {
-            throw new ForbiddenException();
+    public Response updateStoreSettings(JsonNode settings) {
+        ensureStoreExists();
+        ensureManagePermission();
+        if (settings == null) {
+            throw error(Response.Status.BAD_REQUEST.getStatusCode(), "Settings are required");
+        }
+        ensureStoreReady();
+        try {
+            MCRExternalStoreService.updateStoreSettings(derivateId, MCRExternalStoreSettingsMapper
+                .toSettings(loadStore().getStoreType(), settings));
+        } catch (IllegalArgumentException e) {
+            throw error(Response.Status.BAD_REQUEST.getStatusCode(), "Invalid store settings", e);
+        } catch (MCRExternalStoreUnavailableException e) {
+            throw unavailableStoreError(e);
+        } catch (MCRExternalStoreException e) {
+            throw error(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode(), "Error while updating store settings",
+                e);
+        }
+        return Response.noContent().build();
+    }
+
+    /**
+     * Returns the download proxy of a store.
+     *
+     * @return download proxy, with id null if downloads are not proxied
+     */
+    @GET
+    @Path("download-proxy")
+    @Produces(MediaType.APPLICATION_JSON)
+    public MCRDownloadProxyDto getDownloadProxy() {
+        ensureStoreExists();
+        ensureManagePermission();
+        return new MCRDownloadProxyDto(loadStore().getDownloadProxy());
+    }
+
+    /**
+     * Sets the download proxy of a store to one of the download proxies configured by the application.
+     * <p>
+     * The download proxy is not part of the connection to the store, so the settings are not needed.
+     *
+     * @param downloadProxy download proxy, with id null if downloads are not proxied
+     * @return response with status 204
+     */
+    @PUT
+    @Path("download-proxy")
+    @Consumes(MediaType.APPLICATION_JSON)
+    @MCRRequireTransaction
+    public Response updateDownloadProxy(MCRDownloadProxyDto downloadProxy) {
+        ensureStoreExists();
+        ensureManagePermission();
+        if (downloadProxy == null) {
+            throw error(Response.Status.BAD_REQUEST.getStatusCode(), "Download proxy is required");
         }
         try {
-            MCRExternalStoreService.createStore(objectId, storeType, storeProviderSettings);
+            MCRExternalStoreService.updateDownloadProxy(derivateId, downloadProxy.id());
+        } catch (IllegalArgumentException e) {
+            throw error(Response.Status.BAD_REQUEST.getStatusCode(), "Invalid download proxy", e);
         } catch (MCRExternalStoreException e) {
-            throw new BadRequestException(e);
+            throw error(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode(), "Error while updating download proxy",
+                e);
         }
-        return Response.ok().build();
+        return Response.noContent().build();
     }
 
     /**
-     * Returns file infos for external store.
+     * Returns the content of a path of a store.
+     * <p>
+     * Like the derivate contents of the REST API, a directory is listed and a file is served, here by redirecting the
+     * client to the download url. An archive is listed if JSON is requested, otherwise it is served like a file.
      *
-     * @param objectId object id
-     * @param base64DerivateId derivate id
-     * @param offset offset
-     * @param limit limit
-     * @return response with list over file infos dtos
+     * @param path path, empty for the root directory
+     * @param offset offset of a listing
+     * @param limit limit of a listing
+     * @return response with list over file info dtos or with redirect to the download url
      */
     @GET
-    @Path("{" + PARAM_OBJ_ID + "}/list/{" + PARAM_DER_ID + "}")
-    @Produces(MediaType.APPLICATION_JSON)
-    public Response listFileInfos(@PathParam(PARAM_OBJ_ID) MCRObjectID objectId,
-        @PathParam(PARAM_DER_ID) String base64DerivateId, @DefaultValue("0") @QueryParam("offset") int offset,
-        @DefaultValue("" + Integer.MAX_VALUE) @QueryParam("limit") int limit) {
-        return listFileInfos(objectId, base64DerivateId, "", offset, limit);
-    }
-
-    /**
-     * Returns file infos for external store by path.
-     *
-     * @param objectId object id
-     * @param base64DerivateId derivate id
-     * @param base64Path path
-     * @param offset offset
-     * @param limit limit
-     * @return response with list over file infos dtos
-     */
-    @GET
-    @Path("{" + PARAM_OBJ_ID + "}/list/{" + PARAM_DER_ID + "}/{" + PARAM_PATH + "}")
-    @Produces(MediaType.APPLICATION_JSON)
-    public Response listFileInfos(@PathParam(PARAM_OBJ_ID) MCRObjectID objectId,
-        @PathParam(PARAM_DER_ID) String base64DerivateId, @PathParam(PARAM_PATH) String base64Path,
+    @Path("contents" + PATH_PARAM_PATH)
+    @Produces({ MediaType.APPLICATION_JSON, MediaType.WILDCARD })
+    public Response getContents(@PathParam(PARAM_DER_PATH) String path,
         @DefaultValue("0") @QueryParam("offset") int offset,
-        @DefaultValue("2147483647") @QueryParam("limit") int limit) {
+        @DefaultValue("" + Integer.MAX_VALUE) @QueryParam("limit") int limit) {
         ensureValidPaging(offset, limit);
-        ensureObjectExists(objectId);
-        final String derivateIdStr = decodeBase64(base64DerivateId);
-        ensureObjectHasChild(objectId, derivateIdStr);
-        ensureDerivateReadPermission(derivateIdStr);
-        final String path = decodeBase64(base64Path);
-        final MCRObjectID derivateId = MCRObjectID.getInstance(derivateIdStr);
-        final List<MCRExternalStoreFileInfoDto> fileInfos = listFileInfos(derivateId, path);
-        final List<MCRExternalStoreFileInfoDto> result = fileInfos.stream().skip(offset).limit(limit).toList();
-        return Response.ok(result).header("X-Total-Count", fileInfos.size()).build();
+        ensureStoreExists();
+        ensureDerivateReadPermission();
+        final String relativePath = toRelativePath(path);
+        final MCRExternalStoreFileInfo fileInfo = relativePath.isEmpty()
+            ? new MCRExternalStoreFileInfo.Builder("", "").directory(true).build()
+            : findFileInfo(relativePath);
+        if (fileInfo.isDirectory() || (fileInfo.flags().contains(FileFlag.ARCHIVE) && isJsonRequested())) {
+            final List<MCRExternalStoreFileInfoDto> fileInfos = listFileInfos(relativePath, fileInfo);
+            final List<MCRExternalStoreFileInfoDto> result = fileInfos.stream().skip(offset).limit(limit).toList();
+            return Response.ok(result, MediaType.APPLICATION_JSON_TYPE)
+                .header(HEADER_TOTAL_COUNT, fileInfos.size())
+                .header(HttpHeaders.VARY, HttpHeaders.ACCEPT).build();
+        }
+        return Response.seeOther(URI.create(getCheckedDownloadUrl(relativePath, fileInfo)))
+            .cacheControl(noStore()).header(HttpHeaders.VARY, HttpHeaders.ACCEPT).build();
     }
 
-    private List<MCRExternalStoreFileInfoDto> listFileInfos(MCRObjectID derivateId, String path) {
-        final MCRExternalStoreFileInfo fileInfo = path.isEmpty()
-            ? new MCRExternalStoreFileInfo.Builder("", "").directory(true).build()
-            : INDEX.findFileInfo(derivateId, path).orElseThrow(() -> new BadRequestException("Path does not exist"));
-
-        if (fileInfo.isDirectory() && !fileInfo.flags().contains(FileFlag.ARCHIVE_ENTRY)) {
-            return INDEX.listFileInfos(derivateId, path).stream()
-                .map(i -> MCRExternalStoreResourceHelper.toDto(i, true)).toList();
-        }
-        if (fileInfo.flags().contains(FileFlag.ARCHIVE)
-            || (fileInfo.isDirectory() && fileInfo.flags().contains(FileFlag.ARCHIVE_ENTRY))) {
-            return INDEX.listFileInfos(derivateId, path).stream()
-                .map(i -> MCRExternalStoreResourceHelper.toDto(i, false)).toList();
-        }
-        throw new BadRequestException("Path is not a directory or archive");
+    private List<MCRExternalStoreFileInfoDto> listFileInfos(String path, MCRExternalStoreFileInfo fileInfo) {
+        final boolean downloadable = !fileInfo.flags().contains(FileFlag.ARCHIVE)
+            && !fileInfo.flags().contains(FileFlag.ARCHIVE_ENTRY);
+        return INDEX.listFileInfos(derivateId, path).stream()
+            .map(i -> MCRExternalStoreResourceHelper.toDto(i, downloadable)).toList();
     }
 
     /**
-     * Creates download token for file.
+     * Returns a download url for a file of a store.
      *
-     * @param objectId object id
-     * @param base64DerivateId derivate id
-     * @param base64Path path
-     * @return response with download token
+     * @param path path of the file
+     * @return download url dto
      */
     @GET
-    @Path("{" + PARAM_OBJ_ID + "}/download/{" + PARAM_DER_ID + "}/{" + PARAM_PATH + "}")
-    @Produces({ "text/plain", MediaType.APPLICATION_JSON })
-    public String getDownloadUrl(@PathParam(PARAM_OBJ_ID) MCRObjectID objectId,
-        @PathParam(PARAM_DER_ID) String base64DerivateId, @PathParam(PARAM_PATH) String base64Path) {
-        ensureObjectExists(objectId);
-        final String derivateIdStr = decodeBase64(base64DerivateId);
-        ensureObjectHasChild(objectId, derivateIdStr);
-        ensureDerivateReadPermission(derivateIdStr);
-        final MCRObjectID derivateId = MCRObjectID.getInstance(derivateIdStr);
-        final String path = decodeBase64(base64Path);
-        final MCRExternalStoreFileInfo fileInfo = INDEX.findFileInfo(derivateId, path)
-            .orElseThrow(() -> new BadRequestException("File does not exist"));
+    @Path("download-url" + PATH_PARAM_FILE_PATH)
+    @Produces(MediaType.APPLICATION_JSON)
+    @MCRCacheControl(noStore = true)
+    public MCRDownloadUrlDto getDownloadUrl(@PathParam(PARAM_DER_PATH) String path) {
+        ensureStoreExists();
+        ensureDerivateReadPermission();
+        final String relativePath = toRelativePath(path);
+        final MCRExternalStoreFileInfo fileInfo = findFileInfo(relativePath);
+        return new MCRDownloadUrlDto(getCheckedDownloadUrl(relativePath, fileInfo));
+    }
+
+    /**
+     * Download urls are short-lived bearer tokens and must not be cached.
+     * <p>
+     * Set by hand because {@link MCRCacheControl} is not applied to redirects.
+     *
+     * @return no-store cache control
+     */
+    private static CacheControl noStore() {
+        final CacheControl cacheControl = new CacheControl();
+        cacheControl.setNoStore(true);
+        return cacheControl;
+    }
+
+    private String getCheckedDownloadUrl(String path, MCRExternalStoreFileInfo fileInfo) {
         ensureFileIsDownloadable(fileInfo);
         ensureAllowedFileSize(fileInfo);
-        ensureFileIntegrity(derivateId, fileInfo);
-        return getDownloadUrl(derivateId, path);
+        ensureFileIntegrity(fileInfo);
+        return createDownloadUrl(path);
+    }
+
+    private static String toRelativePath(String path) {
+        return path.startsWith("/") ? path.substring(1) : path;
+    }
+
+    /**
+     * Checks if the client prefers JSON over other media types, e.g. a browser or {@code curl} does not.
+     * A wildcard like {@code application/*} is not an explicit request for JSON.
+     *
+     * @return true if JSON is the most acceptable media type
+     */
+    private boolean isJsonRequested() {
+        final MediaType preferred = httpHeaders.getAcceptableMediaTypes().get(0);
+        return !preferred.isWildcardType() && !preferred.isWildcardSubtype()
+            && preferred.isCompatible(MediaType.APPLICATION_JSON_TYPE);
+    }
+
+    private MCRExternalStoreFileInfo findFileInfo(String path) {
+        return INDEX.findFileInfo(derivateId, path)
+            .orElseThrow(() -> error(Response.Status.NOT_FOUND.getStatusCode(), "Path does not exist: " + path));
     }
 
     private void ensureFileIsDownloadable(MCRExternalStoreFileInfo fileInfo) {
         if (fileInfo.isDirectory()) {
-            throw new BadRequestException("File is a directory");
+            throw error(Response.Status.BAD_REQUEST.getStatusCode(), "File is a directory");
         }
         if (fileInfo.flags().contains(MCRExternalStoreFileInfo.FileFlag.ARCHIVE_ENTRY)) {
-            throw new BadRequestException("File is part of an archive.");
+            throw error(Response.Status.BAD_REQUEST.getStatusCode(), "File is part of an archive");
         }
     }
 
-    private void ensureFileIntegrity(MCRObjectID derivateId, MCRExternalStoreFileInfo fileInfo) {
+    private void ensureFileIntegrity(MCRExternalStoreFileInfo fileInfo) {
         try {
             MCRExternalStoreService.getInstance().ensureFileIntegrity(derivateId, fileInfo);
         } catch (MCRExternalStoreIntegrityViolationException e) {
-            throw new InternalServerErrorException("Detected integrity violation", e);
+            throw error(Response.Status.CONFLICT.getStatusCode(), "File in store differs from indexed file", e);
         } catch (MCRExternalStoreUnavailableException e) {
-            throw new WebApplicationException("Store is not available", e, Response.Status.BAD_GATEWAY);
+            throw error(Response.Status.BAD_GATEWAY.getStatusCode(), "Store is not available", e);
         }
     }
 
-    final String getDownloadUrl(MCRObjectID derivateId, String path) {
+    private String createDownloadUrl(String path) {
         final MCRExternalStore store = MCRExternalStoreService.getInstance().getStore(derivateId);
-        final URL downloadUrl = store.getStoreProvider().getDownloadUrl(path);
-        if (store.useDownloadProxy()) {
-            final String downloadProxyUrl = store.getCustomDownloadProxyUrl();
-            if (downloadProxyUrl != null) {
-                return createProxyDownloadUrl(downloadProxyUrl, downloadUrl);
-            } else if (!DOWNLOD_PROXY_URL.isEmpty()) {
-                return createProxyDownloadUrl(DOWNLOD_PROXY_URL.get() + "/" + derivateId, downloadUrl);
-            }
-            throw new InternalServerErrorException("Internal proxy url is not set");
+        final URL downloadUrl = store.getStoreProvider()
+            .getDownloadUrl(path, MCRExternalStoreConstants.DOWNLOAD_URL_VALIDITY);
+        final String downloadProxy = store.getDownloadProxy();
+        if (downloadProxy == null) {
+            return downloadUrl.toString();
         }
-        return downloadUrl.toString();
+        if (MCRExternalStoreDownloadProxies.CUSTOM.equals(downloadProxy)) {
+            return createProxyDownloadUrl(store.getCustomDownloadProxyUrl(), downloadUrl);
+        }
+        return MCRExternalStoreDownloadProxies.getUrl(downloadProxy, derivateId)
+            .map(proxyUrl -> createProxyDownloadUrl(proxyUrl, downloadUrl))
+            .orElseThrow(() -> {
+                LOGGER.warn("Download proxy {} of store {} is not configured", downloadProxy, derivateId);
+                return error(Response.Status.SERVICE_UNAVAILABLE.getStatusCode(), "Download proxy is not available");
+            });
     }
 
     private String createProxyDownloadUrl(String proxy, URL downloadUrl) {
@@ -258,32 +361,28 @@ public class MCRExternalStoreResource {
 
     private void ensureAllowedFileSize(MCRExternalStoreFileInfo fileInfo) {
         if (fileInfo.size() > MCRExternalStoreConstants.MAX_DOWNLOAD_SIZE) {
-            throw new BadRequestException("File size is not allowed to download");
+            throw error(Response.Status.FORBIDDEN.getStatusCode(), "File size exceeds the maximum download size");
         }
     }
 
     private static void ensureValidPaging(int offset, int limit) {
         if (offset < 0 || limit < 0) {
-            throw new BadRequestException("Offset and limit must not be negative");
+            throw error(Response.Status.BAD_REQUEST.getStatusCode(), "Offset and limit must not be negative");
         }
     }
 
-    private void ensureObjectExists(MCRObjectID objectId) {
-        if (!MCRMetadataManager.exists(objectId)) {
-            throw new BadRequestException(objectId + " does not exist");
+    /**
+     * Ensures that the derivate belongs to the object and is a store.
+     * <p>
+     * The relation is checked via the link table, so the object does not have to be loaded.
+     *
+     * @throws WebApplicationException with status 404 if the derivate is not a store of the object
+     */
+    private void ensureStoreExists() {
+        MCRRestDerivates.validateDerivateRelation(objectId, derivateId);
+        if (!MCRExternalStoreService.isStore(derivateId)) {
+            throw error(Response.Status.NOT_FOUND.getStatusCode(), derivateId + " is not a store");
         }
-    }
-
-    private void ensureObjectHasChild(MCRObjectID objectId, String derivateIdStr) {
-        if (!MCRExternalStoreResourceHelper.listStoreDerivates(objectId).contains(derivateIdStr)) {
-            throw new BadRequestException(derivateIdStr + " is not a store derivate of " + objectId);
-        }
-    }
-
-    // TODO may replace with MCRMetadataManager#checkCreatePrivilege
-    private boolean checkCreateStorePermission(String objectIdStr) {
-        return MCRAccessManager.checkPermission(CREATE_DERIVATE_PERMISSION)
-            && MCRAccessManager.checkPermission(objectIdStr, MCRAccessManager.PERMISSION_WRITE);
     }
 
     /**
@@ -296,16 +395,54 @@ public class MCRExternalStoreResource {
      * {@code mir_access:intern} and {@code state:blocked}/{@code state:deleted} restrictions. Once MIR applies those
      * restrictions to {@code view} too, this check can be relaxed again.
      *
-     * @param derivateIdStr derivate id
-     * @throws ForbiddenException if the current user has no read permission
+     * @throws WebApplicationException with status 403 if the current user has no read permission
      */
-    private void ensureDerivateReadPermission(String derivateIdStr) {
-        if (!MCRAccessManager.checkPermission(derivateIdStr, MCRAccessManager.PERMISSION_READ)) {
-            throw new ForbiddenException();
+    private void ensureDerivateReadPermission() {
+        if (!MCRAccessManager.checkPermission(derivateId, MCRAccessManager.PERMISSION_READ)) {
+            throw error(Response.Status.FORBIDDEN.getStatusCode(), "No permission to read " + derivateId);
         }
     }
 
-    private static String decodeBase64(String base64) {
-        return new String(Base64.getUrlDecoder().decode(base64), StandardCharsets.UTF_8);
+    /**
+     * Ensures that the current user may manage the store: the derivate has to be writable and the user needs the
+     * privilege {@link MCRExternalStoreResourceHelper#MANAGE_PRIVILEGE}.
+     *
+     * @throws WebApplicationException with status 403 if the current user may not manage the store
+     */
+    private void ensureManagePermission() {
+        if (!canManageStore()) {
+            throw error(Response.Status.FORBIDDEN.getStatusCode(), "No permission to manage " + derivateId);
+        }
     }
+
+    private boolean canManageStore() {
+        return MCRAccessManager.checkPermission(derivateId, MCRAccessManager.PERMISSION_WRITE)
+            && MCRExternalStoreResourceHelper.hasManagePrivilege();
+    }
+
+    /**
+     * Ensures that the file infos of the store have been created. While they are created, the job would use the
+     * settings while they are replaced. If creating them has failed, the store has to be created again.
+     *
+     * @throws WebApplicationException with status 409 if the store is not ready
+     */
+    private void ensureStoreReady() {
+        final MCRExternalStoreIndexStatus status = MCRExternalStoreService.getIndexStatus(derivateId);
+        if (status == MCRExternalStoreIndexStatus.PENDING) {
+            throw error(Response.Status.CONFLICT.getStatusCode(), "File infos of " + derivateId + " are pending");
+        }
+        if (status == MCRExternalStoreIndexStatus.FAILED) {
+            throw error(Response.Status.CONFLICT.getStatusCode(),
+                "File infos of " + derivateId + " could not be created, the store has to be created again");
+        }
+    }
+
+    private MCRExternalStore loadStore() {
+        try {
+            return MCRExternalStoreService.getInstance().getStore(derivateId);
+        } catch (MCRExternalStoreException e) {
+            throw error(Response.Status.INTERNAL_SERVER_ERROR.getStatusCode(), "Error while loading store", e);
+        }
+    }
+
 }

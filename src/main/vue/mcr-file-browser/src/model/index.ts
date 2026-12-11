@@ -31,32 +31,36 @@ export type FileInfo = {
   name: string,
   parentPath: string,
   size?: number,
-  lastModified?: Date,
+  lastModified?: string,
   checksum?: string,
   isDirectory: boolean,
   capabilities: FileCapability[],
   flags: FileFlag[],
 };
 
-export type DerivateTitle = {
-  text: string;
-  lang: string;
-  form: string;
-};
-
-export type DerivateInfo = {
-  id: string;
-  view: boolean;
-  write: boolean;
-  delete: boolean;
-  titles: DerivateTitle[];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  metadata: Record<string, any>
+// eslint-disable-next-line no-shadow
+export enum IndexStatus {
+  PENDING = 'PENDING',
+  READY = 'READY',
+  FAILED = 'FAILED',
 }
 
-export type DerivateInformations = {
-  derivates: DerivateInfo[];
-  create: boolean;
+export type StoreInfo = {
+  type: string;
+  indexStatus: IndexStatus;
+  downloadProxy: string | null;
+};
+
+export type StoreDerivate = {
+  id: string;
+  title: string;
+  canEdit: boolean;
+  canManage: boolean;
+  canDelete: boolean;
+};
+
+export type DownloadProxy = {
+  id: string;
 };
 
 export type TokenResponse = {
@@ -82,6 +86,4 @@ export type S3BucketSettings = {
   protocol: string;
   bucket: string;
   directory?: string;
-  useDownloadProxy: boolean;
-  customDownloadProxyUrl?: string;
 }
