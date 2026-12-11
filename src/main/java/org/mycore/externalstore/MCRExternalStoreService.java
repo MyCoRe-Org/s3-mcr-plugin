@@ -348,7 +348,7 @@ public final class MCRExternalStoreService {
         final MCRExternalStoreProvider storeProvider = loadStoreProvider(derivateId);
         final List<MCRExternalStoreFileInfo> fileInfos = storeProvider.listFileInfosRecursive("");
         saveFileInfos(derivateId, fileInfos);
-        final int maxFileSize = getResolveArchiveMaxFileSize();
+        final long maxFileSize = getResolveArchiveMaxFileSize();
         if (maxFileSize > 0) {
             final List<MCRExternalStoreArchiveInfo> archives = new ArrayList<>();
             fileInfos.stream().filter(f -> !f.isDirectory()).filter(f -> f.size() <= maxFileSize)
@@ -369,8 +369,8 @@ public final class MCRExternalStoreService {
         return loadStore(derivateId).getStoreProvider();
     }
 
-    private static int getResolveArchiveMaxFileSize() {
-        return MCRConfiguration2.getInt(PROPERTY_PEFIX + "ResolveArchives.MaxFileSize").orElseThrow();
+    private static long getResolveArchiveMaxFileSize() {
+        return MCRConfiguration2.getLong(PROPERTY_PEFIX + "ResolveArchives.MaxFileSize").orElseThrow();
     }
 
     /**
