@@ -22,6 +22,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.lang.reflect.Constructor;
 import java.util.Map;
 
 import org.junit.Before;
@@ -74,6 +75,15 @@ public class MCRExternalStoreXMLFunctionsTest extends MCRStoreTestCase {
         assertFalse(MCRExternalStoreXMLFunctions.isGuestReadable(derivateId));
         assertTrue(MCRAccessManager.checkPermission(derivateId, MCRAccessManager.PERMISSION_READ));
         assertEquals(userInformation, MCRSessionMgr.getCurrentSession().getUserInformation());
+    }
+
+    @Test
+    public void testIsGuestReadable_unscopedSession() throws ReflectiveOperationException {
+        final Constructor<MCRSession> constructor = MCRSession.class.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        MCRSessionMgr.releaseCurrentSession();
+        MCRSessionMgr.setCurrentSession(constructor.newInstance());
+        assertFalse(MCRExternalStoreXMLFunctions.isGuestReadable(derivateId));
     }
 
 }

@@ -18,13 +18,19 @@
 
 package org.mycore.externalstore.util;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.mycore.access.MCRAccessManager;
+import org.mycore.common.MCRScopedSession;
+import org.mycore.common.MCRSessionMgr;
 import org.mycore.common.MCRSystemUserInformation;
 
 /**
  * Functions for stylesheets of the external store plugin.
  */
 public final class MCRExternalStoreXMLFunctions {
+
+    private static final Logger LOGGER = LogManager.getLogger();
 
     private MCRExternalStoreXMLFunctions() {
     }
@@ -33,9 +39,13 @@ public final class MCRExternalStoreXMLFunctions {
      * Checks if a guest can read a derivate, e.g. download its files without login.
      *
      * @param derivateId derivate id
-     * @return true if a guest has the read permission
+     * @return true if a guest has the read permission, false if it cannot be checked
      */
     public static boolean isGuestReadable(String derivateId) {
+        if (!(MCRSessionMgr.getCurrentSession() instanceof MCRScopedSession)) {
+            LOGGER.warn("Cannot check guest permission for {} without a scoped session", derivateId);
+            return false;
+        }
         return MCRAccessManager.checkPermission(MCRSystemUserInformation.GUEST,
             () -> MCRAccessManager.checkPermission(derivateId, MCRAccessManager.PERMISSION_READ));
     }

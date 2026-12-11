@@ -165,6 +165,8 @@ import {
 
 const INDEX_POLL_INTERVAL = 5000;
 
+const INDEX_POLL_MAX_INTERVAL = 60000;
+
 @Component({
   components: {
     BAlert,
@@ -219,6 +221,10 @@ export default class FileBrowser extends Vue {
   createActionItem: HTMLElement | null = null;
 
   pollTimer: number | null = null;
+
+  pollFailures = 0;
+
+  destroyed = false;
 
   i18n: Record<string, string> = {
     loading: '',
@@ -298,6 +304,7 @@ export default class FileBrowser extends Vue {
   }
 
   beforeDestroy(): void {
+    this.destroyed = true;
     this.createActionItem?.remove();
     if (this.pollTimer !== null) {
       window.clearTimeout(this.pollTimer);
@@ -307,23 +314,39 @@ export default class FileBrowser extends Vue {
   schedulePoll(): void {
     const pending = Object.keys(this.indexStatuses)
       .filter((id) => this.indexStatuses[id] === IndexStatus.PENDING);
-    if (pending.length === 0) {
+    if (this.destroyed || pending.length === 0) {
       return;
     }
+    const delay = Math.min(INDEX_POLL_INTERVAL * 2 ** this.pollFailures, INDEX_POLL_MAX_INTERVAL);
     this.pollTimer = window.setTimeout(async () => {
-      const responses = await Promise.all(pending
-        .map((id) => getStore(this.baseUrl, this.objectId, id, this.authToken)));
-      await Promise.all(responses.map(async (response, i) => {
-        if (response.ok) {
-          const store: StoreInfo = await response.json();
-          if (store.indexStatus !== IndexStatus.PENDING) {
-            this.$set(this.indexStatuses, pending[i], store.indexStatus);
-            this.$set(this.reloadKeys, pending[i], (this.reloadKeys[pending[i]] ?? 0) + 1);
-          }
+      try {
+        await this.pollIndexStatuses(pending);
+      } catch (e) {
+        this.pollFailures += 1;
+      } finally {
+        this.schedulePoll();
+      }
+    }, delay);
+  }
+
+  async pollIndexStatuses(pending: string[]): Promise<void> {
+    const responses = await Promise.all(pending
+      .map((id) => getStore(this.baseUrl, this.objectId, id, this.authToken)));
+    let failed = false;
+    await Promise.all(responses.map(async (response, i) => {
+      if (response.status === 404) {
+        this.$delete(this.indexStatuses, pending[i]);
+      } else if (!response.ok) {
+        failed = true;
+      } else {
+        const store: StoreInfo = await response.json();
+        if (store.indexStatus !== IndexStatus.PENDING) {
+          this.$set(this.indexStatuses, pending[i], store.indexStatus);
+          this.$set(this.reloadKeys, pending[i], (this.reloadKeys[pending[i]] ?? 0) + 1);
         }
-      }));
-      this.schedulePoll();
-    }, INDEX_POLL_INTERVAL);
+      }
+    }));
+    this.pollFailures = failed ? this.pollFailures + 1 : 0;
   }
 
   reload(): void {

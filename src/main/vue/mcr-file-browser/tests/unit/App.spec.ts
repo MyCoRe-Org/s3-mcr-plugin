@@ -18,7 +18,8 @@
 
 import { mount } from '@vue/test-utils';
 import App from '@/App.vue';
-import { flush, modalStub } from './helpers';
+import { getStore } from '@/api/Client';
+import { fakeResponse, flush, modalStub } from './helpers';
 
 jest.mock('@/i18n', () => ({
   loadToObject: jest.fn().mockImplementation((i18n: Record<string, string>) => {
@@ -91,5 +92,81 @@ describe('App', () => {
     const wrapper = await mountApp(false);
     expect(Object.keys(wrapper.vm.$data)).toContain('token');
     wrapper.destroy();
+  });
+
+  describe('index polling', () => {
+    const getStoreMock = getStore as jest.Mock;
+
+    const settle = async () => {
+      for (let i = 0; i < 20; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await Promise.resolve();
+      }
+    };
+
+    const status = (indexStatus: string) => fakeResponse({ type: 's3', indexStatus, downloadProxy: null });
+
+    const mountPolling = async () => {
+      const wrapper = mount(App, {
+        propsData: {
+          baseUrl: 'https://example.org/',
+          objectId: 'mir_mods_00000001',
+          stores: '[{"id":"mir_derivate_00000001","title":"Store","canEdit":false,'
+            + '"canManage":false,"canDelete":false}]',
+          canCreate: false,
+        },
+        stubs: { BModal: modalStub, FileBrowserDerivate: true },
+      });
+      await settle();
+      return wrapper;
+    };
+
+    const statusOf = (wrapper: ReturnType<typeof mount>) => (wrapper.vm as unknown as {
+      indexStatuses: Record<string, string>;
+    }).indexStatuses.mir_derivate_00000001;
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      getStoreMock.mockReset();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('keeps polling after a failed request', async () => {
+      getStoreMock.mockResolvedValueOnce(status('PENDING'))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValueOnce(status('READY'));
+      const wrapper = await mountPolling();
+      jest.advanceTimersByTime(5000);
+      await settle();
+      expect(statusOf(wrapper)).toBe('PENDING');
+      jest.advanceTimersByTime(10000);
+      await settle();
+      expect(statusOf(wrapper)).toBe('READY');
+      wrapper.destroy();
+    });
+
+    it('stops polling a store that no longer exists', async () => {
+      getStoreMock.mockResolvedValueOnce(status('PENDING'))
+        .mockResolvedValueOnce(fakeResponse({}, 404));
+      const wrapper = await mountPolling();
+      jest.advanceTimersByTime(5000);
+      await settle();
+      jest.advanceTimersByTime(60000);
+      await settle();
+      expect(getStoreMock).toHaveBeenCalledTimes(2);
+      wrapper.destroy();
+    });
+
+    it('stops polling when destroyed', async () => {
+      getStoreMock.mockResolvedValue(status('PENDING'));
+      const wrapper = await mountPolling();
+      wrapper.destroy();
+      jest.advanceTimersByTime(60000);
+      await settle();
+      expect(getStoreMock).toHaveBeenCalledTimes(1);
+    });
   });
 });
