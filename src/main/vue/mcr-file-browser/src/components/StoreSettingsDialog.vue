@@ -56,7 +56,11 @@
         </b-button>
       </template>
       <form v-else :id="`${modalId}-form`" novalidate v-on:submit.prevent="saveSettings">
-        <s3-settings-fields ref="fields" :id-prefix="modalId" :initial="settings" secret-key-hint />
+        <s3-settings-fields
+          ref="fields"
+          :id-prefix="modalId"
+          :initial="formSettings"
+          secret-key-hint />
         <div class="d-flex justify-content-end">
           <span v-if="saving" class="text-muted mr-auto align-self-center">
             <b-spinner small class="mr-1" />{{ i18n.testingConnection }}
@@ -217,8 +221,11 @@ export default class StoreSettingsDialog extends Vue {
   }
 
   get canEditSettings(): boolean {
-    return this.store !== null && this.settings !== null
-      && this.store.indexStatus === IndexStatus.READY;
+    return this.store !== null && this.store.indexStatus === IndexStatus.READY;
+  }
+
+  get formSettings(): S3BucketSettings {
+    return this.settings ?? newS3BucketSettings();
   }
 
   get statusClass(): string {
@@ -278,6 +285,8 @@ export default class StoreSettingsDialog extends Vue {
         const proxies: DownloadProxy[] = await proxiesResponse.json();
         this.downloadProxies = proxies.map((proxy) => proxy.id);
       }
+    } catch (e) {
+      this.errorMessage = String(e);
     } finally {
       this.loading = false;
     }

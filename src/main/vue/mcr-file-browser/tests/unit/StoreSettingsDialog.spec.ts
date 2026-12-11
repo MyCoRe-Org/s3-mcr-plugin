@@ -116,4 +116,30 @@ describe('StoreSettingsDialog', () => {
     expect(url).toBe(`${STORE_URL}/download-proxy`);
     expect(JSON.parse(init.body)).toEqual({ id: 'internal' });
   });
+
+  it('shows an error if the store cannot be reached', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    const vm = (await mountDialog()).vm as unknown as Dialog & { errorMessage: string | null };
+    expect(vm.errorMessage).toBe('TypeError: Failed to fetch');
+  });
+
+  it('allows replacing settings that cannot be read', async () => {
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => (url === `${STORE_URL}/settings`
+      && !init?.method ? Promise.resolve(fakeResponse({ message: 'cannot be read' }, 500))
+      : respond()(url, init)));
+    const wrapper = await mountDialog();
+    const vm = wrapper.vm as unknown as Dialog;
+    expect(vm.settings).toBeNull();
+    expect(vm.canEditSettings).toBe(true);
+    vm.editing = true;
+    await flush();
+    expect((wrapper.find('#settings-endpoint').element as HTMLInputElement).value).toBe('');
+    await wrapper.find('#settings-endpoint').setValue('s3.example.org');
+    await wrapper.find('#settings-bucket').setValue('bucket');
+    await wrapper.find('#settings-accessKey').setValue('key');
+    await wrapper.find('#settings-secretKey').setValue('secret');
+    await vm.saveSettings();
+    expect(putCalls()).toHaveLength(1);
+    expect(vm.settings?.endpoint).toBe('s3.example.org');
+  });
 });

@@ -111,4 +111,10 @@ describe('StoreCreateDialog', () => {
     expect((wrapper.vm as unknown as Dialog).saving).toBe(false);
     expect(wrapper.emitted('created')).toBeUndefined();
   });
+
+  it('opens without download proxies if they cannot be loaded', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    const wrapper = await mountDialog();
+    expect(wrapper.find('#create-downloadProxy').exists()).toBe(false);
+  });
 });

@@ -132,11 +132,14 @@ export default class StoreCreateDialog extends Vue {
     this.downloadProxy = null;
     this.errorMessage = null;
     this.formKey += 1;
-    const response = await getDownloadProxies(this.baseUrl, this.token);
-    if (response.ok) {
-      const proxies: DownloadProxy[] = await response.json();
-      this.downloadProxies = proxies.map((proxy) => proxy.id);
-    } else {
+    this.downloadProxies = [];
+    try {
+      const response = await getDownloadProxies(this.baseUrl, this.token);
+      if (response.ok) {
+        const proxies: DownloadProxy[] = await response.json();
+        this.downloadProxies = proxies.map((proxy) => proxy.id);
+      }
+    } catch (e) {
       this.downloadProxies = [];
     }
   }

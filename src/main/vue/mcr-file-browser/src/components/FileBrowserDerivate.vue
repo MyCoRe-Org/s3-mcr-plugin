@@ -30,7 +30,7 @@
       <b-spinner :label="i18n.loading"></b-spinner>
     </div>
     <FileTableView
-      v-else
+      v-else-if="!listFailed"
       :fs="files"
       :isRoot="crumbs.length <= 1"
       :id-prefix="`mcr-fb-${derivateId}`"
@@ -99,6 +99,8 @@ export default class FileBrowserDerivate extends Vue {
 
   errorMessage: string | null = null;
 
+  listFailed = false;
+
   i18n: Record<string, string> = {
     loading: '',
     root: '',
@@ -124,6 +126,7 @@ export default class FileBrowserDerivate extends Vue {
   async onDirectoryChange(): Promise<void> {
     this.loading = true;
     this.errorMessage = null;
+    this.listFailed = false;
     this.files = [];
     try {
       if (this.directoryPath !== '') {
@@ -139,10 +142,14 @@ export default class FileBrowserDerivate extends Vue {
         this.token,
       );
       if (!resp.ok) {
+        this.listFailed = true;
         this.errorMessage = `${this.i18n.listError} ${await getErrorMessage(resp)}`;
         return;
       }
       this.files = await resp.json();
+    } catch (e) {
+      this.listFailed = true;
+      this.errorMessage = `${this.i18n.listError} ${e}`;
     } finally {
       this.loading = false;
     }
@@ -181,7 +188,11 @@ export default class FileBrowserDerivate extends Vue {
   }
 
   async fileDownloadClickedFileTableView(file: FileInfo): Promise<void> {
-    if (file.capabilities.indexOf(FileCapability.DOWNLOAD) !== -1) {
+    if (file.capabilities.indexOf(FileCapability.DOWNLOAD) === -1) {
+      return;
+    }
+    this.errorMessage = null;
+    try {
       const resp = await getDownloadToken(
         this.baseUrl,
         this.objectId,
@@ -199,6 +210,8 @@ export default class FileBrowserDerivate extends Vue {
       } else {
         window.open(url);
       }
+    } catch (e) {
+      this.errorMessage = `${this.i18n.downloadError} ${e}`;
     }
   }
 
