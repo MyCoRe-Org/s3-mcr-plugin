@@ -45,7 +45,7 @@
                   <i class="fas fa-cog" aria-hidden="true" /> {{ i18n.actions }}
                 </template>
                 <b-dropdown-item
-                  v-if="canCreate"
+                  v-if="canCreate && !createActionInjected"
                   v-on:click="openDialog(derivate, 'mcr-fb-create')">
                   {{ i18n.addBucket }}
                 </b-dropdown-item>
@@ -88,7 +88,9 @@
             :token="token" />
         </div>
       </div>
-      <div v-if="storeDerivates.length === 0 && canCreate" class="text-center text-muted my-3">
+      <div
+        v-if="storeDerivates.length === 0 && canCreate && !createActionInjected"
+        class="text-center text-muted my-3">
         <p>{{ i18n.noStores }}</p>
         <b-button variant="primary" size="sm" v-b-modal.mcr-fb-create>
           <i class="fas fa-plus mr-1" aria-hidden="true" />{{ i18n.addBucket }}
@@ -211,6 +213,10 @@ export default class FileBrowser extends Vue {
 
   collapsed: Record<string, boolean> = {};
 
+  createActionInjected = false;
+
+  createActionItem: HTMLElement | null = null;
+
   pollTimer: number | null = null;
 
   i18n: Record<string, string> = {
@@ -229,7 +235,30 @@ export default class FileBrowser extends Vue {
   };
 
   hasActions(derivate: StoreDerivate): boolean {
-    return this.canCreate || derivate.canEdit || derivate.canManage || derivate.canDelete;
+    return (this.canCreate && !this.createActionInjected)
+      || derivate.canEdit || derivate.canManage || derivate.canDelete;
+  }
+
+  injectCreateAction(): void {
+    const anchor = document.querySelector('li.mir-action-item-add-derivate')
+      ?? document.querySelector('li.mir-action-item:last-of-type');
+    if (!this.canCreate || anchor === null || anchor.parentElement === null) {
+      return;
+    }
+    const item = document.createElement('li');
+    item.className = 'mir-action-item mir-action-item-add-external-store';
+    const link = document.createElement('a');
+    link.className = 'dropdown-item';
+    link.href = '#';
+    link.textContent = this.i18n.addBucket;
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      this.$root.$emit('bv::show::modal', 'mcr-fb-create');
+    });
+    item.appendChild(link);
+    anchor.parentElement.insertBefore(item, anchor.nextSibling);
+    this.createActionItem = item;
+    this.createActionInjected = true;
   }
 
   toggle(derivate: StoreDerivate): void {
@@ -258,11 +287,13 @@ export default class FileBrowser extends Vue {
     this.indexStatuses = indexStatuses;
     this.storeDerivates = derivates.filter((derivate, i) => responses[i].status !== 404);
     this.current = this.storeDerivates.length > 0 ? this.storeDerivates[0] : null;
+    this.injectCreateAction();
     this.loaded = true;
     this.schedulePoll();
   }
 
   beforeDestroy(): void {
+    this.createActionItem?.remove();
     if (this.pollTimer !== null) {
       window.clearTimeout(this.pollTimer);
     }
