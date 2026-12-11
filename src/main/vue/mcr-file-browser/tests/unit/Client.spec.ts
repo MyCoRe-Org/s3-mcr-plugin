@@ -107,4 +107,9 @@ describe('Client', () => {
     expect(getCurlCommand('https://example.org/contents/a.zip', 'a.zip', true))
       .toBe("curl -L -C - -o 'a.zip' 'https://example.org/contents/a.zip'");
   });
+
+  it('builds a curl command for PowerShell', () => {
+    expect(getCurlCommand('https://example.org/esp/x?token=a&b', "it's.zip", false, 'powershell'))
+      .toBe("curl.exe -C - -o 'it''s.zip' 'https://example.org/esp/x?token=a&b'");
+  });
 });

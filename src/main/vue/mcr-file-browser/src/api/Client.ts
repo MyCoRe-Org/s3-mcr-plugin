@@ -31,14 +31,6 @@ const getStoreUrl = (baseUrl: string, objectId: string, derivateId: string) => (
 
 const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
 
-const getAuthorization = (token?: Token) => {
-  if (!token) {
-    return undefined;
-  }
-
-  return `${token.tokenType} ${token.accessToken}`;
-};
-
 const getAuthorizationHeaders = (token?: Token): HeadersInit => {
   if (!token) {
     return {};
@@ -170,13 +162,24 @@ export const getContentsUrl = (
   path: string,
 ) => `${getStoreUrl(baseUrl, objectId, derivateId)}/contents/${encodePath(path)}`;
 
+export type CommandShell = 'posix' | 'powershell';
+
 const quoteShell = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
 
-export const getCurlCommand = (url: string, fileName: string, followRedirect: boolean) => (
-  ['curl', followRedirect ? '-L' : null, '-C', '-', '-o', quoteShell(fileName), quoteShell(url)]
+const quotePowerShell = (value: string) => `'${value.replace(/'/g, "''")}'`;
+
+export const getCurlCommand = (
+  url: string,
+  fileName: string,
+  followRedirect: boolean,
+  shell: CommandShell = 'posix',
+) => {
+  const quote = shell === 'powershell' ? quotePowerShell : quoteShell;
+  return [shell === 'powershell' ? 'curl.exe' : 'curl', followRedirect ? '-L' : null, '-C', '-', '-o',
+    quote(fileName), quote(url)]
     .filter((part) => part !== null)
-    .join(' ')
-);
+    .join(' ');
+};
 
 export const listDirectory = (
   baseUrl: string,

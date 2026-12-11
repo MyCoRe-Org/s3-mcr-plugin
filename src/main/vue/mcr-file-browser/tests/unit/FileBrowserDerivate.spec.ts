@@ -143,4 +143,15 @@ describe('FileBrowserDerivate', () => {
     await flush();
     expect(openMock).toHaveBeenCalledWith('https://s3.example.org/a.zip?sig=1');
   });
+
+  it('switches the command to PowerShell', async () => {
+    fetchMock.mockResolvedValue(fakeResponse([LARGE_FILE]));
+    const wrapper = await mountBrowser(true);
+    await wrapper.find('tbody a[aria-label]').trigger('click');
+    await flush();
+    const tabs = wrapper.findAll('.nav-tabs .nav-link');
+    expect(tabs).toHaveLength(2);
+    await tabs.at(1).trigger('click');
+    expect(commandOf(wrapper)).toMatch(/^curl\.exe -L -C - -o 'a\.zip' 'https:\/\/example\.org\/api\//);
+  });
 });

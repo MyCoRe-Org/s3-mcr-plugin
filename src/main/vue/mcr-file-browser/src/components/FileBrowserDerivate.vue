@@ -49,6 +49,19 @@
         <b-spinner small :label="i18n.loading"></b-spinner>
       </div>
       <template v-else-if="command !== null">
+        <ul class="nav nav-tabs mb-2" role="tablist">
+          <li v-for="shell in commandShells" :key="shell.id" class="nav-item">
+            <a
+              href="#"
+              class="nav-link"
+              :class="{ active: shell.id === commandShell }"
+              role="tab"
+              :aria-selected="shell.id === commandShell ? 'true' : 'false'"
+              v-on:click.prevent="selectCommandShell(shell.id)">
+              <i class="mr-1" :class="shell.icon" aria-hidden="true" />{{ i18n[shell.label] }}
+            </a>
+          </li>
+        </ul>
         <label :for="`mcr-fb-${derivateId}-command`">{{ i18n.command }}</label>
         <div class="input-group">
           <input
@@ -65,6 +78,9 @@
             </button>
           </div>
         </div>
+        <small v-if="commandShell === 'powershell'" class="form-text text-muted">
+          {{ i18n.commandPowerShellHint }}
+        </small>
         <small v-if="!guestReadable" class="form-text text-muted">{{ i18n.commandExpires }}</small>
       </template>
       <b-alert :show="commandError !== null" variant="danger" class="mt-2 mb-0">
@@ -100,6 +116,7 @@ import {
 import { BAlert, BModal, BSpinner } from 'bootstrap-vue';
 import I18n from '@/i18n';
 import {
+  CommandShell,
   getContentsUrl,
   getCurlCommand,
   getDownloadToken,
@@ -108,6 +125,19 @@ import {
 } from '@/api/Client';
 
 const LARGE_FILE_SIZE = 1e9;
+
+type CommandTarget = {
+  url: string;
+  fileName: string;
+  followRedirect: boolean;
+};
+
+const COMMAND_SHELLS: { id: CommandShell, label: string, icon: string }[] = [
+  { id: 'posix', label: 'commandShellPosix', icon: 'fas fa-terminal' },
+  { id: 'powershell', label: 'commandShellPowerShell', icon: 'fab fa-windows' },
+];
+
+const isWindows = () => /windows/i.test(navigator.userAgent);
 
 const copyToClipboard = async (text: string): Promise<boolean> => {
   if (!navigator.clipboard) {
@@ -170,7 +200,11 @@ export default class FileBrowserDerivate extends Vue {
 
   largeDownloadShown = false;
 
-  command: string | null = null;
+  commandTarget: CommandTarget | null = null;
+
+  commandShells = COMMAND_SHELLS;
+
+  commandShell: CommandShell = isWindows() ? 'powershell' : 'posix';
 
   commandLoading = false;
 
@@ -185,6 +219,9 @@ export default class FileBrowserDerivate extends Vue {
     command: '',
     commandCopy: '',
     commandCopied: '',
+    commandShellPosix: '',
+    commandShellPowerShell: '',
+    commandPowerShellHint: '',
     commandExpires: '',
     largeDownloadTitle: '',
     largeDownloadText: '',
@@ -318,13 +355,13 @@ export default class FileBrowserDerivate extends Vue {
 
   async showLargeDownload(file: FileInfo): Promise<void> {
     this.largeDownload = file;
-    this.command = null;
+    this.commandTarget = null;
     this.commandCopied = false;
     this.commandError = null;
     this.commandLoading = true;
     this.largeDownloadShown = true;
     try {
-      this.command = await this.createCommand(file);
+      this.commandTarget = await this.createCommandTarget(file);
     } catch (e) {
       this.commandError = `${this.i18n.downloadError} ${e instanceof Error ? e.message : e}`;
     } finally {
@@ -332,14 +369,14 @@ export default class FileBrowserDerivate extends Vue {
     }
   }
 
-  async createCommand(file: FileInfo): Promise<string> {
+  async createCommandTarget(file: FileInfo): Promise<CommandTarget> {
     const path = this.getPath(file);
     if (this.guestReadable) {
-      return getCurlCommand(
-        getContentsUrl(this.baseUrl, this.objectId, this.derivateId, path),
-        file.name,
-        true,
-      );
+      return {
+        url: getContentsUrl(this.baseUrl, this.objectId, this.derivateId, path),
+        fileName: file.name,
+        followRedirect: true,
+      };
     }
     const resp = await getDownloadToken(
       this.baseUrl,
@@ -352,7 +389,24 @@ export default class FileBrowserDerivate extends Vue {
       throw new Error(await getErrorMessage(resp));
     }
     const { url } = await resp.json();
-    return getCurlCommand(new URL(url, window.location.href).href, file.name, false);
+    return {
+      url: new URL(url, window.location.href).href,
+      fileName: file.name,
+      followRedirect: false,
+    };
+  }
+
+  get command(): string | null {
+    const target = this.commandTarget;
+    if (target === null) {
+      return null;
+    }
+    return getCurlCommand(target.url, target.fileName, target.followRedirect, this.commandShell);
+  }
+
+  selectCommandShell(shell: CommandShell): void {
+    this.commandShell = shell;
+    this.commandCopied = false;
   }
 
   async copyCommand(): Promise<void> {
