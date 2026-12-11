@@ -17,7 +17,9 @@
  */
 package org.mycore.externalstore;
 
+import java.lang.reflect.Field;
 import java.nio.file.Paths;
+import java.security.SecureRandom;
 import java.util.Map;
 
 import org.mycore.datamodel.classifications2.MCRCategoryDAOFactory;
@@ -33,6 +35,9 @@ import org.mycore.datamodel.metadata.MCRObject;
 import org.mycore.datamodel.metadata.MCRObjectID;
 import org.mycore.externalstore.rest.MCRExternalStoreTestProvider;
 import org.mycore.externalstore.rest.MCRExternalStoreTestSettingsDto;
+import org.mycore.frontend.jersey.MCRJWTUtil;
+
+import com.auth0.jwt.algorithms.Algorithm;
 
 /**
  * Sets up stores with {@link MCRExternalStoreTestProvider} for tests based on a store test case.
@@ -111,6 +116,19 @@ public final class MCRExternalStoreTestUtils {
      * Creates the derivate types: the one of stores, the one of stores of the test store type which were created
      * before the store type was part of the settings, and {@link #CONTENT_CATEGORY_ID}.
      */
+    /**
+     * Initializes the JSON Web Token secret, which is otherwise initialized at the startup of the application.
+     *
+     * @throws ReflectiveOperationException if the secret cannot be set
+     */
+    public static void initJWTSecret() throws ReflectiveOperationException {
+        final byte[] secret = new byte[64];
+        new SecureRandom().nextBytes(secret);
+        final Field field = MCRJWTUtil.class.getDeclaredField("sharedSecret");
+        field.setAccessible(true);
+        field.set(null, Algorithm.HMAC512(secret));
+    }
+
     public static void createStoreTypeCategory() {
         final MCRCategoryImpl root = createCategory(MCRCategoryID.rootID(MCRExternalStoreService.CLASSIFICATION_ID));
         root.getChildren().add(createCategory(new MCRCategoryID(MCRExternalStoreService.CLASSIFICATION_ID,

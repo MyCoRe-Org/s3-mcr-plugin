@@ -123,7 +123,7 @@ public class MCRExternalStoreProxy extends ProxyServlet {
         final Optional<URL> downloadUrl;
         try {
             downloadUrl = resolveDownloadUrl(MCRObjectID.getInstance(pathSplit[1]), pathSplit[2],
-                servletRequest.getParameterMap().keySet());
+                servletRequest.getParameter(MCRExternalStoreDownloadToken.PARAMETER));
         } catch (MCRExternalStoreException e) {
             LOGGER.error("Cannot resolve download url of {}", pathInfo, e);
             servletResponse.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
@@ -136,17 +136,17 @@ public class MCRExternalStoreProxy extends ProxyServlet {
         final String target = downloadUrl.get().getProtocol() + "://" + downloadUrl.get().getAuthority();
         servletRequest.setAttribute(ATTR_TARGET_URI, target);
         servletRequest.setAttribute(ATTR_TARGET_HOST, URIUtils.extractHost(URI.create(target)));
-        servletRequest.setAttribute(ATTR_TARGET_PATH, downloadUrl.get().getPath());
+        servletRequest.setAttribute(ATTR_TARGET_PATH, downloadUrl.get().getFile());
         super.service(servletRequest, servletResponse);
     }
 
-    private static Optional<URL> resolveDownloadUrl(MCRObjectID derivateId, String path, Set<String> parameterNames) {
+    private static Optional<URL> resolveDownloadUrl(MCRObjectID derivateId, String path, String token) {
         MCRSessionMgr.unlock();
         final MCRSession session = MCRSessionMgr.getCurrentSession();
         try {
             MCRTransactionManager.beginTransactions();
             try {
-                return MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, path, parameterNames);
+                return MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, path, token);
             } finally {
                 MCRTransactionManager.rollbackTransactions();
             }
@@ -158,9 +158,7 @@ public class MCRExternalStoreProxy extends ProxyServlet {
 
     @Override
     protected String rewriteUrlFromRequest(HttpServletRequest servletRequest) {
-        final String query = servletRequest.getQueryString();
-        return getTargetUri(servletRequest) + servletRequest.getAttribute(ATTR_TARGET_PATH)
-            + (query == null ? "" : "?" + query);
+        return getTargetUri(servletRequest) + servletRequest.getAttribute(ATTR_TARGET_PATH);
     }
 
     @Override

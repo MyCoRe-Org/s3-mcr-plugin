@@ -20,11 +20,13 @@ package org.mycore.externalstore.proxy;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import java.net.URL;
+import java.time.Duration;
 import java.util.Date;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.Optional;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -40,7 +42,7 @@ import org.mycore.externalstore.rest.MCRExternalStoreTestProvider;
 
 public class MCRExternalStoreProxyResolverTest extends MCRStoreTestCase {
 
-    private static final Set<String> SIGNATURE = Set.of("signature");
+    private static final Duration VALIDITY = Duration.ofMinutes(5);
 
     private MCRObjectID objectId;
 
@@ -57,6 +59,7 @@ public class MCRExternalStoreProxyResolverTest extends MCRStoreTestCase {
     @Before
     public void setUp() throws Exception {
         super.setUp();
+        MCRExternalStoreTestUtils.initJWTSecret();
         MCRExternalStoreTestUtils.createStoreTypeCategory();
         objectId = MCRExternalStoreTestUtils.createObject();
         derivateId = createStore(MCRExternalStoreDownloadProxies.INTERNAL);
@@ -65,45 +68,60 @@ public class MCRExternalStoreProxyResolverTest extends MCRStoreTestCase {
     @Test
     public void testResolveDownloadUrl() {
         assertEquals(MCRExternalStoreTestProvider.DOWNLOAD_URL + "dir/file.txt"
-            + MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY,
-            MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", SIGNATURE).orElseThrow()
+            + MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY, resolve(derivateId, "dir/file.txt").orElseThrow()
                 .toString());
     }
 
     @Test
     public void testResolveDownloadUrl_archive() {
-        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "data.zip", SIGNATURE).isPresent());
+        assertTrue(resolve(derivateId, "data.zip").isPresent());
     }
 
     @Test
-    public void testResolveDownloadUrl_withoutSignature() {
-        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", Set.of()).isEmpty());
-        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", Set.of("other"))
+    public void testResolveDownloadUrl_invalidToken() {
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", null).isEmpty());
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "invalid").isEmpty());
+        final String otherPathToken = MCRExternalStoreDownloadToken.create(derivateId, "data.zip", VALIDITY);
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", otherPathToken)
             .isEmpty());
+        final String expiredToken = MCRExternalStoreDownloadToken.create(derivateId, "dir/file.txt",
+            Duration.ofMinutes(-1));
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", expiredToken)
+            .isEmpty());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_tokenOfOtherStore() throws Exception {
+        final MCRObjectID otherId = createStore(MCRExternalStoreDownloadProxies.INTERNAL);
+        final String token = MCRExternalStoreDownloadToken.create(otherId, "dir/file.txt", VALIDITY);
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", token).isEmpty());
     }
 
     @Test
     public void testResolveDownloadUrl_notDownloadable() {
-        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "missing.txt", SIGNATURE).isEmpty());
-        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir", SIGNATURE).isEmpty());
-        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "data.zip/entry.txt", SIGNATURE)
-            .isEmpty());
-        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "large.bin", SIGNATURE).isEmpty());
+        assertTrue(resolve(derivateId, "missing.txt").isEmpty());
+        assertTrue(resolve(derivateId, "dir").isEmpty());
+        assertTrue(resolve(derivateId, "data.zip/entry.txt").isEmpty());
+        assertTrue(resolve(derivateId, "large.bin").isEmpty());
     }
 
     @Test
     public void testResolveDownloadUrl_otherDownloadProxy() throws Exception {
         final MCRObjectID storeId = createStore(MCRExternalStoreTestUtils.DOWNLOAD_PROXY);
-        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(storeId, "dir/file.txt", SIGNATURE).isEmpty());
+        assertTrue(resolve(storeId, "dir/file.txt").isEmpty());
         final MCRObjectID storeWithoutProxyId = createStore(null);
-        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(storeWithoutProxyId, "dir/file.txt", SIGNATURE)
-            .isEmpty());
+        assertTrue(resolve(storeWithoutProxyId, "dir/file.txt").isEmpty());
     }
 
     @Test
     public void testResolveDownloadUrl_deletedStore() throws Exception {
         MCRMetadataManager.deleteMCRDerivate(derivateId);
-        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", SIGNATURE).isEmpty());
+        assertTrue(resolve(derivateId, "dir/file.txt").isEmpty());
+    }
+
+    private static Optional<URL> resolve(MCRObjectID storeId, String path) {
+        return MCRExternalStoreProxyResolver.resolveDownloadUrl(storeId, path,
+            MCRExternalStoreDownloadToken.create(storeId, path, VALIDITY));
     }
 
     private MCRObjectID createStore(String downloadProxy) throws Exception {
