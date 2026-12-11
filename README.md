@@ -127,6 +127,14 @@ Only response headers describing the file are forwarded (`Content-Type`, `Conten
 headers like `Strict-Transport-Security` or `Set-Cookie` for the application.
 Redirects of a store are not forwarded, the proxy servlet answers them with `502 Bad Gateway`.
 
+Downloads with tools like curl have no session of the application.
+A bot protection in front of the application, such as the
+[MyCoRe WAF plugin](https://github.com/MyCoRe-Org/mycore-waf-plugin), has to let the path of the proxy servlet pass,
+otherwise these downloads receive its challenge page instead of the file:
+```
+MCR.WAF.AllowedPaths=%MCR.WAF.AllowedPaths%,/esp/.*
+```
+
 ### Restrict endpoints
 When a store is created or its settings are replaced, the application connects to the given endpoint.
 The endpoints of S3 stores can be restricted, so that the application does not connect to other hosts, e.g. in the
