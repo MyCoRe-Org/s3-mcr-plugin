@@ -115,6 +115,20 @@ Only response headers describing the file are forwarded (`Content-Type`, `Conten
 headers like `Strict-Transport-Security` or `Set-Cookie` for the application.
 Redirects of a store are not forwarded, the proxy servlet answers them with `502 Bad Gateway`.
 
+### Restrict endpoints
+When a store is created or its settings are replaced, the application connects to the given endpoint.
+The endpoints of S3 stores can be restricted, so that the application does not connect to other hosts, e.g. in the
+internal network. By default, any endpoint is allowed.
+```
+MCR.ExternalStore.s3.AllowedEndpoints=https://s3.example.org,minio.example.org:9000
+```
+An endpoint with protocol only allows this protocol, an endpoint without protocol allows `http` and `https`.
+The property applies to all stores with the S3 provider.
+Existing stores keep working until their settings are replaced.
+The integrity check compares the indexed checksums with the checksums the endpoint reports.
+A user who can edit a store can replace its settings, so without restricted endpoints, the store could be moved to an
+endpoint which reports the indexed checksums for other content.
+
 ### Configure further proxies
 Further download proxies are configured by id, the proxy has to forward the path and query of a download url to the
 endpoint of the store. The ids `internal` and `custom` are reserved.

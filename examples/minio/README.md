@@ -43,7 +43,8 @@ networks:
     external: true
 ```
 
-Enable the download proxy, since browsers cannot reach the MinIO container directly:
+Enable the proxy servlet, since browsers cannot reach the MinIO container directly.
+Stores can then use it as download proxy `internal`:
 
 ```
 MCR.ExternalStore.ProxyServlet.Disabled=false
@@ -60,4 +61,8 @@ Use the following settings in the file browser:
 | Bucket                  | name of the bucket                                  |
 | Access Key / Secret Key | MinIO user and password                             |
 | Path Style Access       | enabled                                             |
-| Download Proxy          | enabled                                             |
+| Download Proxy          | `internal`                                          |
+
+With the REST API, the same values are sent as `settings` and `downloadProxy`, see the
+[examples with curl](../../README.md#examples-with-curl).
+If `MCR.ExternalStore.s3.AllowedEndpoints` is set, it has to contain the endpoint, e.g. `minio:9000`.
