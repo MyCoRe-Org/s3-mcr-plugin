@@ -1,0 +1,23 @@
+name: Maven Snapshot Deploy
+
+on:
+  push:
+    branches:
+      - main
+      - '[0-9][0-9][0-9][0-9].[0-9][0-9].x'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    concurrency:
+      group: snapshot-deploy-${{ github.repository }}-${{ github.ref_name }}
+      cancel-in-progress: true
+    uses: MyCoRe-Org/github-workflows/.github/workflows/maven-deploy.yml@v1
+    with:
+      java-version: '17'
+    secrets:
+      MAVEN_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+      MAVEN_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
