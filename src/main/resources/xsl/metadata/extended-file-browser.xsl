@@ -21,33 +21,38 @@
                 xmlns:i18n="xalan://org.mycore.services.i18n.MCRTranslation" xmlns:mods="http://www.loc.gov/mods/v3" xmlns:xlink="http://www.w3.org/1999/xlink"
                 xmlns:acl="xalan://org.mycore.access.MCRAccessManager"
                 xmlns:embargo="xalan://org.mycore.mods.MCRMODSEmbargoUtils"
-
-                exclude-result-prefixes="i18n mcr mods xlink acl embargo">
+                xmlns:escape="xalan://org.apache.commons.text.StringEscapeUtils"
+                exclude-result-prefixes="i18n mcr mods xlink acl embargo escape">
     <xsl:import href="xslImport:modsmeta:metadata/extended-file-browser.xsl" />
+    <xsl:param name="CurrentLang" />
     <xsl:template match="/">
-        <xsl:variable xmlns:encoder="xalan://java.net.URLEncoder" name="loginURL"
+        <xsl:variable xmlns:encoder="xalan://java.net.URLEncoder" name="login-url"
           select="concat( $ServletsBaseURL, 'MCRLoginServlet?url=', encoder:encode( string( $RequestURL ) ) )" />
-        <xsl:variable name="storeDerivates"
-          select="mycoreobject/structure/derobjects/derobject[classification[@classid='derivate_types'][starts-with(@categid,'external_store_')]]" />
+        <xsl:variable name="store-derivates"
+          select="mycoreobject/structure/derobjects/derobject[classification[@classid='derivate_types'][@categid='external_store' or starts-with(@categid,'external_store_')]]" />
+        <xsl:variable name="readable-store-derivates" select="$store-derivates[key('rights', @xlink:href)/@read]" />
+        <xsl:variable name="can-manage" select="acl:checkPermission('manage-external-stores')" />
+        <xsl:variable name="can-create"
+          select="$can-manage and acl:checkPermission(mycoreobject/@ID, 'writedb') and (acl:checkPermission('create-derivate') or acl:checkPermission(concat('create-', substring-before(mycoreobject/@ID, '_'), '_derivate')))" />
 
         <xsl:choose>
             <xsl:when test="key('rights', mycoreobject/@ID)/@read">
                 <div id="mir-extended-file-browser">
                     <xsl:choose>
-                        <xsl:when test="$storeDerivates and not($storeDerivates[key('rights', @xlink:href)/@read])">
+                        <xsl:when test="$store-derivates and not($readable-store-derivates)">
                             <div id="mir-access-restricted">
                                 <h3>
                                     <xsl:value-of select="i18n:translate('mcr.file.browser.headline')" />
                                 </h3>
                                 <div class="alert alert-warning" role="alert">
-                                    <xsl:variable name="embargoDate" select="embargo:getEmbargo(mycoreobject/@ID)" />
+                                    <xsl:variable name="embargo-date" select="embargo:getEmbargo(mycoreobject/@ID)" />
                                     <xsl:choose>
-                                        <xsl:when test="string-length($embargoDate)&gt;0">
+                                        <xsl:when test="string-length($embargo-date)&gt;0">
                                             <!-- embargo is active -->
-                                            <xsl:value-of select="i18n:translate('component.mods.metaData.dictionary.accessCondition.embargo.available',$embargoDate)" />
+                                            <xsl:value-of select="i18n:translate('component.mods.metaData.dictionary.accessCondition.embargo.available',$embargo-date)" />
                                         </xsl:when>
                                         <xsl:when test="mycoreobject/metadata/def.modsContainer/modsContainer/mods:mods/mods:accessCondition[@type='restriction on access'][substring-after(@xlink:href,'#')='intern']">
-                                            <xsl:value-of disable-output-escaping="yes" select="i18n:translate('mir.derivate.no_access.intern',$loginURL)" />
+                                            <xsl:value-of disable-output-escaping="yes" select="i18n:translate('mir.derivate.no_access.intern',$login-url)" />
                                         </xsl:when>
                                         <xsl:when test="mycoreobject/metadata/def.modsContainer/modsContainer/mods:mods/mods:accessCondition[@type='restriction on access'][substring-after(@xlink:href,'#')='ipAddressRange']">
                                             <xsl:value-of select="i18n:translate('mir.derivate.no_access.ipAddressRange')" />
@@ -59,13 +64,22 @@
                                 </div>
                             </div>
                         </xsl:when>
-                        <xsl:otherwise>
+                        <xsl:when test="$readable-store-derivates or $can-create">
                             <div class="mir_extended_file_browser">
                                 <script src="{$WebApplicationBaseURL}webjars/vue/2.6.14/vue.min.js" />
                                 <script src="{$WebApplicationBaseURL}vue/file-browser/fileBrowser.umd.min.js" />
                                 <link href="{$WebApplicationBaseURL}vue/file-browser/fileBrowser.css" rel="stylesheet"/>
                                 <div id="mir-extended-file-browser-mount">
-                                    <fb base-url="{$WebApplicationBaseURL}" object-id="{mycoreobject/@ID}"></fb>
+                                    <fb base-url="{$WebApplicationBaseURL}" object-id="{mycoreobject/@ID}">
+                                        <xsl:attribute name="stores">
+                                            <xsl:apply-templates select="$readable-store-derivates" mode="store-json">
+                                                <xsl:with-param name="can-manage" select="$can-manage" />
+                                            </xsl:apply-templates>
+                                        </xsl:attribute>
+                                        <xsl:if test="$can-create">
+                                            <xsl:attribute name="can-create" />
+                                        </xsl:if>
+                                    </fb>
                                 </div>
                                 <script>
                                     new Vue({
@@ -75,7 +89,7 @@
                                     }).$mount('#mir-extended-file-browser-mount');
                                 </script>
                             </div>
-                        </xsl:otherwise>
+                        </xsl:when>
                     </xsl:choose>
                 </div>
             </xsl:when>
@@ -86,6 +100,33 @@
             </xsl:otherwise>
         </xsl:choose>
         <xsl:apply-imports />
+    </xsl:template>
+
+    <xsl:template match="derobject" mode="store-json">
+        <xsl:param name="can-manage" />
+        <xsl:variable name="id" select="@xlink:href" />
+        <xsl:variable name="title">
+            <xsl:choose>
+                <xsl:when test="title[@xml:lang=$CurrentLang]">
+                    <xsl:value-of select="title[@xml:lang=$CurrentLang]" />
+                </xsl:when>
+                <xsl:when test="title">
+                    <xsl:value-of select="title[1]" />
+                </xsl:when>
+                <xsl:otherwise>
+                    <xsl:value-of select="$id" />
+                </xsl:otherwise>
+            </xsl:choose>
+        </xsl:variable>
+        <xsl:if test="position() = 1">[</xsl:if>
+        <xsl:value-of select="concat('{&quot;id&quot;:&quot;', $id, '&quot;,&quot;title&quot;:&quot;', escape:escapeJson(string($title)), '&quot;')" />
+        <xsl:value-of select="concat(',&quot;canEdit&quot;:', acl:checkPermission($id, 'writedb'))" />
+        <xsl:value-of select="concat(',&quot;canManage&quot;:', $can-manage and acl:checkPermission($id, 'writedb'))" />
+        <xsl:value-of select="concat(',&quot;canDelete&quot;:', acl:checkPermission($id, 'deletedb'), '}')" />
+        <xsl:choose>
+            <xsl:when test="position() = last()">]</xsl:when>
+            <xsl:otherwise>,</xsl:otherwise>
+        </xsl:choose>
     </xsl:template>
 
 </xsl:stylesheet>

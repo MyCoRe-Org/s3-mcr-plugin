@@ -24,20 +24,13 @@ import static org.junit.Assert.assertTrue;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.List;
 import java.util.Map;
 
 import org.junit.Test;
 import org.mycore.access.MCRAccessBaseImpl;
-import org.mycore.access.MCRAccessException;
-import org.mycore.common.MCRException;
-import org.mycore.common.MCRPersistenceException;
 import org.mycore.common.MCRStoreTestCase;
 import org.mycore.datamodel.metadata.MCRDerivate;
 import org.mycore.datamodel.metadata.MCRMetaClassification;
-import org.mycore.datamodel.metadata.MCRObjectID;
 import org.mycore.datamodel.niofs.MCRPath;
 import org.mycore.externalstore.exception.MCRExternalStoreNotExistsException;
 
@@ -81,23 +74,42 @@ public class MCRExternalStoreServiceUtilsTest extends MCRStoreTestCase {
     }
 
     @Test(expected = MCRExternalStoreNotExistsException.class)
-    public void testGetStoreType_noTypeExists() throws MCRPersistenceException, MCRAccessException {
-        MCRDerivate derivate = createDerivate(Collections.emptyList());
-        MCRExternalStoreServiceUtils.getStoreType(derivate);
+    public void testGetLegacyStoreType_noTypeExists() {
+        MCRExternalStoreServiceUtils.getLegacyStoreType(createDerivate());
     }
 
     @Test
-    public void testGetStoreType() throws MCRPersistenceException, MCRAccessException, MCRException {
-        MCRDerivate derivate = createDerivate(Arrays
-            .asList(new MCRMetaClassification("classification", 0, null, MCRExternalStoreService.CLASSIFICATION_ID,
-                MCRExternalStoreService.CLASSIFICATION_CATEGORY_ID_PREFIX + "test")));
-        final String type = MCRExternalStoreServiceUtils.getStoreType(derivate);
+    public void testGetLegacyStoreType() {
+        final String type = MCRExternalStoreServiceUtils.getLegacyStoreType(createDerivate(
+            MCRExternalStoreService.LEGACY_CLASSIFICATION_CATEGORY_ID_PREFIX + "test", "content"));
         assertEquals("test", type);
     }
 
-    private MCRDerivate createDerivate(List<MCRMetaClassification> classifications)
-        throws MCRPersistenceException, MCRAccessException {
-        MCRObjectID objectId = MCRExternalStoreServiceHelperTest.createObject();
-        return MCRExternalStoreServiceHelper.createDerivate(objectId, classifications);
+    @Test(expected = MCRExternalStoreNotExistsException.class)
+    public void testGetLegacyStoreType_storeType() {
+        MCRExternalStoreServiceUtils.getLegacyStoreType(createDerivate(
+            MCRExternalStoreService.CLASSIFICATION_CATEGORY_ID));
+    }
+
+    @Test
+    public void testCheckExternalStoreClassification() {
+        assertTrue(MCRExternalStoreServiceUtils.checkExternalStoreClassification(createClassification(
+            MCRExternalStoreService.CLASSIFICATION_CATEGORY_ID)));
+        assertTrue(MCRExternalStoreServiceUtils.checkExternalStoreClassification(createClassification(
+            MCRExternalStoreService.LEGACY_CLASSIFICATION_CATEGORY_ID_PREFIX + "s3")));
+        assertFalse(MCRExternalStoreServiceUtils.checkExternalStoreClassification(createClassification("content")));
+    }
+
+    private static MCRDerivate createDerivate(String... derivateTypes) {
+        final MCRDerivate derivate = new MCRDerivate();
+        for (String derivateType : derivateTypes) {
+            derivate.getDerivate().getClassifications().add(createClassification(derivateType));
+        }
+        return derivate;
+    }
+
+    private static MCRMetaClassification createClassification(String categoryId) {
+        return new MCRMetaClassification("classification", 0, null, MCRExternalStoreService.CLASSIFICATION_ID,
+            categoryId);
     }
 }

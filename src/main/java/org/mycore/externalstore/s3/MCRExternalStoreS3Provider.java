@@ -20,12 +20,11 @@ package org.mycore.externalstore.s3;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.MalformedURLException;
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.NoSuchFileException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
@@ -37,6 +36,8 @@ import java.util.Set;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mycore.common.config.MCRConfiguration2;
+import org.mycore.externalstore.MCRExternalStoreConstants;
 import org.mycore.externalstore.MCRExternalStoreProvider;
 import org.mycore.externalstore.exception.MCRExternalStoreUnavailableException;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
@@ -65,11 +66,64 @@ import com.amazonaws.services.s3.model.S3ObjectSummary;
  */
 public class MCRExternalStoreS3Provider implements MCRExternalStoreProvider {
 
+    /**
+     * Maximum validity of a presigned url with signature version 4.
+     */
+    public static final Duration MAX_DOWNLOAD_URL_VALIDITY = Duration.ofDays(7);
+
+    /**
+     * Property with the endpoints a store may use, separated by comma. An endpoint with protocol, e.g.
+     * {@code https://s3.example.org}, also restricts the protocol. If it is empty, any endpoint may be used.
+     */
+    public static final String ALLOWED_ENDPOINTS_PROPERTY = MCRExternalStoreConstants.PROPERTY_PREFIX
+        + "s3.AllowedEndpoints";
+
+    private static final String PROTOCOL_SEPARATOR = "://";
+
     private static final Logger LOGGER = LogManager.getLogger();
 
     private MCRExternalStoreS3Settings settings;
 
     private AmazonS3 client;
+
+    /**
+     * Ensures that a validity does not exceed {@link #MAX_DOWNLOAD_URL_VALIDITY}.
+     *
+     * @param validity validity of download urls
+     * @throws IllegalArgumentException if the validity exceeds the maximum
+     */
+    public static void ensureValidDownloadUrlValidity(Duration validity) {
+        if (validity.compareTo(MAX_DOWNLOAD_URL_VALIDITY) > 0) {
+            throw new IllegalArgumentException("Download url validity " + validity + " exceeds maximum of "
+                + MAX_DOWNLOAD_URL_VALIDITY + " for presigned s3 urls");
+        }
+    }
+
+    /**
+     * Ensures that an endpoint is one of the allowed endpoints. An allowed endpoint without protocol allows any
+     * protocol, an allowed endpoint with protocol only this protocol.
+     *
+     * @param protocol protocol, used if the endpoint has none
+     * @param endpoint endpoint, with or without protocol
+     * @param allowedEndpoints allowed endpoints, any endpoint is allowed if it is empty
+     * @throws IllegalArgumentException if the endpoint is not allowed
+     */
+    public static void ensureAllowedEndpoint(String protocol, String endpoint, List<String> allowedEndpoints) {
+        if (allowedEndpoints.isEmpty()) {
+            return;
+        }
+        final String url = endpoint.contains(PROTOCOL_SEPARATOR) ? endpoint : protocol + PROTOCOL_SEPARATOR + endpoint;
+        final String host = url.substring(url.indexOf(PROTOCOL_SEPARATOR) + PROTOCOL_SEPARATOR.length());
+        if (allowedEndpoints.stream()
+            .noneMatch(a -> a.contains(PROTOCOL_SEPARATOR) ? a.equalsIgnoreCase(url) : a.equalsIgnoreCase(host))) {
+            throw new IllegalArgumentException("Endpoint is not allowed: " + url);
+        }
+    }
+
+    private static List<String> getAllowedEndpoints() {
+        return MCRConfiguration2.getString(ALLOWED_ENDPOINTS_PROPERTY).stream()
+            .flatMap(MCRConfiguration2::splitValue).toList();
+    }
 
     @Override
     public void init(Map<String, String> settingsMap) {
@@ -138,22 +192,22 @@ public class MCRExternalStoreS3Provider implements MCRExternalStoreProvider {
     }
 
     @Override
-    public URL getDownloadUrl(String path) {
+    public URL getDownloadUrl(String path, Duration validity) {
+        ensureValidDownloadUrlValidity(validity);
         final GeneratePresignedUrlRequest generatePresignedUrlRequest
             = new GeneratePresignedUrlRequest(settings.bucket(), getKey(path)).withMethod(HttpMethod.GET)
-                .withExpiration(getExpirationDate());
+                .withExpiration(Date.from(Instant.now().plus(validity)));
         return client.generatePresignedUrl(generatePresignedUrlRequest);
     }
 
-    private Date getExpirationDate() {
-        final Date expiration = new Date();
-        final long expTimeMillis = expiration.getTime() + 1000 * 60 * 60;
-        expiration.setTime(expTimeMillis);
-        return expiration;
-    }
-
+    /**
+     * {@inheritDoc}
+     *
+     * @throws IllegalArgumentException if the endpoint is not one of the allowed endpoints
+     */
     @Override
     public void ensureReadAccess() {
+        ensureAllowedEndpoint(settings.protocol(), settings.endpoint(), getAllowedEndpoints());
         try {
             client.headBucket(new HeadBucketRequest(settings.bucket()));
         } catch (AmazonServiceException amazonServiceException) {
@@ -172,17 +226,6 @@ public class MCRExternalStoreS3Provider implements MCRExternalStoreProvider {
             throw new MCRExternalStoreUnavailableException("Endpoint is not reachable: " + settings.endpoint(),
                 sdkClientException);
         }
-    }
-
-    @Override
-    public URL getEndpointUrl() throws MalformedURLException, URISyntaxException {
-        String url;
-        if (settings.pathStyleAccess()) {
-            url = settings.protocol() + "://" + settings.endpoint();
-        } else {
-            url = settings.protocol() + "://" + settings.bucket() + "." + settings.endpoint();
-        }
-        return new URI(url).toURL();
     }
 
     /**

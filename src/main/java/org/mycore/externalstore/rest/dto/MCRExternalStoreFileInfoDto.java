@@ -23,6 +23,7 @@ import java.util.Set;
 
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo.FileFlag;
+import org.mycore.restapi.v2.MCRRestUtils;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -42,7 +43,9 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 public record MCRExternalStoreFileInfoDto(@JsonProperty("name") String name,
     @JsonProperty("parentPath") String parentPath, @JsonProperty("isDirectory") boolean isDirectory,
     @JsonProperty("size") Long size, @JsonProperty("checksum") String checksum,
-    @JsonProperty("lastModified") Date lastModified, @JsonProperty("flags") Set<FileFlag> flags,
+    @JsonProperty("lastModified") @JsonFormat(shape = JsonFormat.Shape.STRING,
+        pattern = MCRRestUtils.JSON_DATE_FORMAT, timezone = "UTC") Date lastModified,
+    @JsonProperty("flags") Set<FileFlag> flags,
     @JsonProperty("capabilities") Set<MCRExternalStoreFileInfoDto.MCRFileCapability> capabilities) {
 
     /**

@@ -19,8 +19,10 @@ MCR.ExternalStore.Service.StoreProviderSettings.Cipher=external-store-settings
 MCR.ExternalStore.Service.ResolveArchives=true
 
 MCR.ExternalStore.s3.Provider.Class=org.mycore.externalstore.s3.MCRExternalStoreS3Provider
+MCR.ExternalStore.s3.Settings.Class=org.mycore.externalstore.rest.dto.MCRExternalStoreS3SettingsDto
 
 MCR.ExternalStore.MaxDownloadSize=1000000
+MCR.ExternalStore.DownloadUrl.Validity=PT1H
 
 MCR.ExternalStore.InfoIndex.Class=org.mycore.externalstore.index.db.MCRExternalStoreDbStoreInfoIndex
 
@@ -44,7 +46,34 @@ If not you can take a look at the file **src/main/resources/xsl/metadata/extende
 
 
 ### Derivate types
-You need to add `derivate_types:external_store_<type>` to the derivate_types classification, for s3 buckets it is `derivate_types:external_store_s3`.
+A store is a derivate with the derivate type `derivate_types:external_store`, which has to be added to the derivate_types classification.
+The type of the store, e.g. `s3`, is part of its settings.
+Stores created before have the derivate type `derivate_types:external_store_<type>`, e.g. `derivate_types:external_store_s3`.
+They are still supported, so keep these categories as long as such stores exist.
+
+### Permissions
+Creating a store and managing its settings and download proxy need the privilege `manage-external-stores`.
+Without a rule for it, only the superuser has the privilege.
+With the default access system of MIR, it can be granted to editors and administrators, e.g. by loading this
+permission with the command `load permissions data from file {0}`:
+```xml
+<mcrpermissions>
+  <mcrpermission name="manage-external-stores" description="Manage external stores" ruledescription="editor and administrator">
+    <condition format="xml">
+      <boolean operator="or">
+        <condition value="admin" operator="=" field="group" />
+        <condition value="editor" operator="=" field="group" />
+      </boolean>
+    </condition>
+  </mcrpermission>
+</mcrpermissions>
+```
+With `MCRFactsAccessSystem`, add a rule for the action `manage-external-stores` instead.
+
+Besides the privilege, creating a store needs the permissions to write the object and to create a derivate.
+Managing a store needs the permission to write its derivate.
+Reading a store and downloading its files need the permission to read its derivate,
+deleting a store needs the permission to delete its derivate.
 
 ## How are settings and information saved?
 The relevant data is stored in associated derivate.
@@ -55,20 +84,186 @@ Information about archives is stored separately in archives.json because it depe
 ## Download
 Before a download, the integrity is checked and a download URL is generated.
 In the case of S3, this is a presigned url.
+The validity of a download url is set as ISO-8601 duration and only has to cover the start of a download:
+```
+MCR.ExternalStore.DownloadUrl.Validity=PT1H
+```
+For S3, the validity must not exceed 7 days (`P7D`), the maximum of presigned urls with signature version 4.
+This is checked at startup.
 It is possible that the provider endpoint cannot be reached publicly.
-In this case, a proxy can be activated when creating a store.
-A proxy servlet is available for this purpose.
-Download urls are adapted accordingly and routed through the servlet.
-Alternatively, an individual proxy url can be specified so that an independent proxy can also be used.
+In this case, a store can use a download proxy, download urls are adapted accordingly and routed through the proxy.
+The download proxies are configured by the application, a store can only use one of them.
+A proxy has to be trusted, because it serves the files and is not checked by the integrity check.
 
 ### Activate proxy servlet
-The proxy servlet is deactivated by default and can be activated as follows.
+The proxy servlet of the plugin is available as download proxy `internal`.
+It is deactivated by default and can be activated as follows.
 Alternatively, the path can also be adapted.
 ```
 MCR.ExternalStore.ProxyServlet.Disabled=false
 MCR.ExternalStore.ProxyServlet.Url=%MCR.baseurl%/esp
 ```
+The proxy servlet only forwards downloads handed out by the REST API: `GET` requests for a downloadable file of a store
+that uses `internal`, with the query of the download url.
+Other requests are rejected, so the servlet cannot be used to reach other resources of an endpoint.
+The headers `Authorization` and `Cookie` are not forwarded, credentials for the application do not reach the store.
+The ip address of the client is not forwarded either, there is no `X-Forwarded-For` header.
+Files are served as sandboxed attachments (`Content-Disposition: attachment`, `Content-Security-Policy: sandbox`,
+`X-Content-Type-Options: nosniff`), so content of a store cannot run scripts in the context of the application.
+Only response headers describing the file are forwarded (`Content-Type`, `Content-Length`, `Content-Range`,
+`Content-Encoding`, `Accept-Ranges`, `ETag`, `Last-Modified`, `Cache-Control`, `Expires`), a store cannot set other
+headers like `Strict-Transport-Security` or `Set-Cookie` for the application.
+Redirects of a store are not forwarded, the proxy servlet answers them with `502 Bad Gateway`.
 
+### Restrict endpoints
+When a store is created or its settings are replaced, the application connects to the given endpoint.
+The endpoints of S3 stores can be restricted, so that the application does not connect to other hosts, e.g. in the
+internal network. By default, any endpoint is allowed.
+```
+MCR.ExternalStore.s3.AllowedEndpoints=https://s3.example.org,minio.example.org:9000
+```
+An endpoint with protocol only allows this protocol, an endpoint without protocol allows `http` and `https`.
+The property applies to all stores with the S3 provider.
+Existing stores keep working until their settings are replaced.
+The integrity check compares the indexed checksums with the checksums the endpoint reports.
+A user who can edit a store can replace its settings, so without restricted endpoints, the store could be moved to an
+endpoint which reports the indexed checksums for other content.
+
+### Configure further proxies
+Further download proxies are configured by id, the proxy has to forward the path and query of a download url to the
+endpoint of the store. The ids `internal` and `custom` are reserved.
+Such a proxy forwards to one endpoint, so it only works for stores of this endpoint.
+Otherwise, the signature of the download url does not match and the download fails.
+```
+MCR.ExternalStore.DownloadProxy.campus.Url=https://proxy.example.org/s3
+```
+Stores which were created with the former settings `useDownloadProxy` and `customDownloadProxyUrl` keep working.
+They use `internal`, or `custom` with an individual proxy url, which cannot be set anymore.
+
+
+## REST API
+A store is a derivate of an object, it is managed in the REST API v2 under
+`api/v2/objects/{mcrid}/derivates/{derid}/external`.
+Stores are created under `api/v2/objects/{mcrid}/external`, the download proxies are listed under
+`api/v2/external/download-proxies`.
+Stores are found like any other derivate, `GET api/v2/objects/{mcrid}/derivates` lists the derivates with their
+derivate types. Clients may cache this list for up to one day (`Cache-Control: max-age=86400`), so a new or deleted
+store may only appear later; `GET .../derivates/{derid}/external` returns `404` if the derivate is no store (anymore).
+Stores are deleted like any other derivate by `DELETE api/v2/objects/{mcrid}/derivates/{derid}`.
+
+Besides the permissions on object and derivate, the REST API checks the rules of `restapi:/` and of the ACL ids
+`restapi:/objects/{mcrid}/external`, `restapi:/objects/{mcrid}/derivates/{derid}/external` and
+`restapi:/external/download-proxies`, which are used literally. Rules for `restapi:/objects` do not apply.
+
+| Method | Path                                                   | Description                                                          |
+|--------|--------------------------------------------------------|----------------------------------------------------------------------|
+| `POST` | `/objects/{mcrid}/external`                            | creates a store as new derivate, responds with `201` and its location |
+| `GET`  | `/external/download-proxies`                           | lists the download proxies the stores can use                        |
+| `GET`  | `/objects/{mcrid}/derivates/{derid}/external`          | returns the type, the status of the index and the download proxy     |
+| `GET`  | `/objects/{mcrid}/derivates/{derid}/external/settings` | returns the settings without secrets                                 |
+| `PUT`  | `/objects/{mcrid}/derivates/{derid}/external/settings` | replaces the settings, the file infos are kept                       |
+| `GET`  | `.../external/download-proxy`                          | returns the download proxy                                           |
+| `PUT`  | `.../external/download-proxy`                          | sets the download proxy, `{"id": null}` disables it                  |
+| `GET`  | `.../external/contents/{path}`                         | lists a directory or archive, redirects to the download url          |
+| `GET`  | `.../external/download-url/{path}`                     | returns the download url of a file as JSON                           |
+
+When a store is created, the connection to the store is tested before the derivate is created.
+If the settings are invalid or the store is not available with them, nothing is created.
+The derivate is created with the derivate type `external_store` and with the optional `title`,
+which needs the permissions to create a derivate of the object.
+If the settings cannot be saved or the job cannot be added afterwards, the derivate is deleted again as `MCRJANITOR`,
+so the user does not need the permission to delete it.
+
+The file infos of a store are created by a job after the store is created.
+The `indexStatus` of a store is `PENDING` while the job is running or will be retried, `FAILED` if it failed finally and `READY` otherwise.
+While a store is pending, its listing may be empty or outdated.
+The settings can only be replaced if the store is ready, otherwise the request is rejected with `409`.
+The file infos are not changed afterwards, they ensure the integrity of the files.
+A failed store can be deleted and created again.
+
+The settings are read and written in the same form, which is described per store type by
+`MCR.ExternalStore.<type>.Settings.Class`. Unknown settings are rejected with `400`.
+Secrets like the `secretKey` of S3 can only be written, the settings of a store are returned without them.
+When the settings are replaced, all settings including the secrets have to be sent, like when a store is created.
+The settings and the download proxy are only returned to users who can manage the store.
+The download proxy is not part of the settings, it is kept when the settings are replaced.
+It can be set as `downloadProxy` when a store is created or later without the settings by `download-proxy`.
+The available proxies are listed by `download-proxies` for users with the privilege `manage-external-stores`.
+
+Like the derivate contents of the REST API, `contents` lists directories as JSON and serves files:
+the client is redirected (`303`) to the download url of the file.
+Archives are listed if JSON is the preferred media type in the `Accept` header, otherwise they are downloaded.
+Before a download, the file is compared with the indexed file. If it differs, the download is rejected with `409` and the file has to be restored in the store.
+Files larger than `MCR.ExternalStore.MaxDownloadSize` are rejected with `403`.
+Listings are paged with the query parameters `offset` and `limit`, the total count is returned in the header `X-Total-Count`.
+
+The `message` and `detail` of an error are also returned in the headers `X-Error-Message` and `X-Error-Detail`.
+If a store is not available with the given settings, the reason is not returned, but logged.
+Otherwise, the connection test could be used to probe hosts, e.g. in the internal network.
+
+### Examples with curl
+Basic authentication can be used for every request.
+```sh
+API=https://example.org/api/v2
+OBJECT=$API/objects/mir_mods_00000001
+
+# list derivates, stores have the derivate type external_store or external_store_<type>
+curl -u user:password -H 'Accept: application/json' "$OBJECT/derivates"
+
+# create s3 store
+curl -u user:password -i -H 'Content-Type: application/json' -d '{
+  "type": "s3",
+  "settings": {
+    "protocol": "https",
+    "endpoint": "s3.example.org",
+    "bucket": "data",
+    "accessKey": "...",
+    "secretKey": "...",
+    "pathStyleAccess": true
+  },
+  "downloadProxy": "internal",
+  "title": "data"
+}' "$OBJECT/external"
+
+STORE=$OBJECT/derivates/mir_derivate_00000002/external
+
+# return store
+curl -u user:password "$STORE"
+
+# list root directory
+curl -u user:password "$STORE/contents/"
+
+# list archive
+curl -u user:password -H 'Accept: application/json' "$STORE/contents/data.zip"
+
+# download file
+curl -u user:password -LO "$STORE/contents/dir/file.txt"
+
+# replace settings, including the secret key
+curl -u user:password -X PUT -H 'Content-Type: application/json' -d '{
+  "protocol": "https",
+  "endpoint": "s3.example.org",
+  "bucket": "data",
+  "accessKey": "...",
+  "secretKey": "...",
+  "pathStyleAccess": true
+}' "$STORE/settings"
+
+# set download proxy
+curl -u user:password -X PUT -H 'Content-Type: application/json' -d '{"id": "internal"}' "$STORE/download-proxy"
+
+# delete store
+curl -u user:password -X DELETE "$OBJECT/derivates/mir_derivate_00000002"
+```
+curl does not send credentials to the host of the presigned url when following the redirect.
+With the download proxy `internal`, the redirect stays on the host of the application and curl sends the credentials
+again, but the proxy servlet does not forward them.
+Do not use `--location-trusted`, a presigned url is rejected if credentials are sent in addition.
+
+### Limitations
+Paths are addressed by path segments.
+Keys with empty segments (e.g. `a//b`) or with the segments `.` and `..` cannot be accessed,
+because they are normalized by clients and servlet containers.
 
 ## How can I test local?
 You can use MinIO as S3 compatible store with Docker.

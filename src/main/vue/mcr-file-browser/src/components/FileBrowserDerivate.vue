@@ -177,8 +177,12 @@ export default class FileBrowserDerivate extends Vue {
         console.error('Error while downloading file');
         return;
       }
-      const downloadToken = await resp.text();
-      window.open(downloadToken);
+      const { url } = await resp.json();
+      if (new URL(url, window.location.href).origin === window.location.origin) {
+        window.location.assign(url);
+      } else {
+        window.open(url);
+      }
     }
   }
 

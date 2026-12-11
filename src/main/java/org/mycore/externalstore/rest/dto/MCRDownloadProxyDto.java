@@ -15,24 +15,14 @@
  * You should have received a copy of the GNU General Public License
  * along with MyCoRe.  If not, see <http://www.gnu.org/licenses/>.
  */
-
 package org.mycore.externalstore.rest.dto;
-
-import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
- * Dto for derivate info.
+ * Dto for the download proxy of a store.
  *
- * @param id derivate id
- * @param titles list over derivate title elements
- * @param metadata store settings without secrets, only for users with write permission
- * @param view user can view store
- * @param delete user can delete store
- * @param write user can update store
+ * @param id id of the download proxy or null if downloads are not proxied
  */
-public record MCRDerivateInfoDto(@JsonProperty("id") String id,
-    @JsonProperty("titles") List<MCRDerivateTitleDto> titles,
-    @JsonProperty("metadata") MCRExternalStoreSettingsDto metadata, @JsonProperty("view") boolean view, @JsonProperty("delete") boolean delete, @JsonProperty("write") boolean write) {
+public record MCRDownloadProxyDto(@JsonProperty("id") String id) {
 }
