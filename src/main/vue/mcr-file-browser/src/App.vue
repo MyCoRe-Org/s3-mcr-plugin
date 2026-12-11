@@ -85,7 +85,7 @@
             :object-id="objectId"
             :derivate-id="derivate.id"
             :guest-readable="derivate.guestReadable === true"
-            :token="token" />
+            :token="authToken" />
         </div>
       </div>
       <div
@@ -103,7 +103,7 @@
       modal-id="mcr-fb-create"
       :base-url="baseUrl"
       :object-id="objectId"
-      :token="token"
+      :token="authToken"
       v-on:created="reload" />
 
     <store-settings-dialog
@@ -114,7 +114,7 @@
       :object-id="objectId"
       :derivate-id="current.id"
       :title="current.title"
-      :token="token" />
+      :token="authToken" />
 
     <b-modal
       v-if="current !== null && current.canDelete"
@@ -180,11 +180,6 @@ const INDEX_POLL_INTERVAL = 5000;
   directives: {
     'b-modal': VBModal,
   },
-  data() {
-    return {
-      token: undefined,
-    };
-  },
 })
 export default class FileBrowser extends Vue {
   @Prop({ default: 'http://localhost:8291/mir/' })
@@ -207,7 +202,7 @@ export default class FileBrowser extends Vue {
 
   indexStatuses: Record<string, IndexStatus> = {};
 
-  token: Token | undefined = undefined;
+  token: Token | null = null;
 
   loaded = false;
 
@@ -239,6 +234,10 @@ export default class FileBrowser extends Vue {
     noStores: '',
     cancel: '',
   };
+
+  get authToken(): Token | undefined {
+    return this.token ?? undefined;
+  }
 
   hasActions(derivate: StoreDerivate): boolean {
     return (this.canCreate && !this.createActionInjected)
@@ -279,10 +278,10 @@ export default class FileBrowser extends Vue {
 
   async created(): Promise<void> {
     await I18n.loadToObject(this.i18n);
-    this.token = await loadToken(this.baseUrl);
+    this.token = await loadToken(this.baseUrl) ?? null;
     const derivates: StoreDerivate[] = JSON.parse(this.stores || '[]');
     const responses = await Promise.all(derivates
-      .map((derivate) => getStore(this.baseUrl, this.objectId, derivate.id, this.token)));
+      .map((derivate) => getStore(this.baseUrl, this.objectId, derivate.id, this.authToken)));
     const indexStatuses: Record<string, IndexStatus> = {};
     await Promise.all(responses.map(async (response, i) => {
       if (response.ok) {
@@ -313,7 +312,7 @@ export default class FileBrowser extends Vue {
     }
     this.pollTimer = window.setTimeout(async () => {
       const responses = await Promise.all(pending
-        .map((id) => getStore(this.baseUrl, this.objectId, id, this.token)));
+        .map((id) => getStore(this.baseUrl, this.objectId, id, this.authToken)));
       await Promise.all(responses.map(async (response, i) => {
         if (response.ok) {
           const store: StoreInfo = await response.json();
@@ -342,7 +341,7 @@ export default class FileBrowser extends Vue {
         this.baseUrl,
         this.objectId,
         this.current.id,
-        this.token,
+        this.authToken,
       );
       if (response.ok) {
         this.reload();

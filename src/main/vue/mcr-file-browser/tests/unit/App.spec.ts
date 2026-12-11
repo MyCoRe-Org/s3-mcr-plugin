@@ -86,4 +86,10 @@ describe('App', () => {
     expect(document.querySelector('.mir-action-item-add-external-store')).toBeNull();
     wrapper.destroy();
   });
+
+  it('keeps the token reactive', async () => {
+    const wrapper = await mountApp(false);
+    expect(Object.keys(wrapper.vm.$data)).toContain('token');
+    wrapper.destroy();
+  });
 });
