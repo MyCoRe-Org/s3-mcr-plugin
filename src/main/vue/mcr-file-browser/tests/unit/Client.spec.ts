@@ -18,6 +18,8 @@
 
 import {
   createS3Store,
+  getContentsUrl,
+  getCurlCommand,
   getErrorMessage,
   listDirectory,
   updateDownloadProxy,
@@ -90,5 +92,19 @@ describe('Client', () => {
     const response = fakeResponse({ message: 'Bad', detail: 'Access Denied' }, 400);
     expect(await getErrorMessage(response)).toBe('Bad: Access Denied');
     expect(await getErrorMessage(fakeResponse('no json', 500, 'Error'))).toBe('Error');
+  });
+
+  it('builds the contents url of a file', () => {
+    expect(getContentsUrl(BASE_URL, 'mir_mods_00000001', 'mir_derivate_00000001', 'dir/a b.zip')).toBe(
+      'https://example.org/mir/api/v2/objects/mir_mods_00000001/derivates/mir_derivate_00000001/external'
+        + '/contents/dir/a%20b.zip',
+    );
+  });
+
+  it('builds a resumable curl command with quoted arguments', () => {
+    expect(getCurlCommand('https://example.org/esp/x?token=a&b', "it's.zip", false))
+      .toBe("curl -C - -o 'it'\\''s.zip' 'https://example.org/esp/x?token=a&b'");
+    expect(getCurlCommand('https://example.org/contents/a.zip', 'a.zip', true))
+      .toBe("curl -L -C - -o 'a.zip' 'https://example.org/contents/a.zip'");
   });
 });

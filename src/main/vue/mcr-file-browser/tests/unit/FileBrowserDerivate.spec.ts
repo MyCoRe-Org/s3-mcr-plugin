@@ -16,21 +16,38 @@
 * along with MyCoRe.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { mount } from '@vue/test-utils';
+import { mount, Wrapper } from '@vue/test-utils';
 import FileBrowserDerivate from '@/components/FileBrowserDerivate.vue';
-import { fakeResponse, flush } from './helpers';
+import { fakeResponse, flush, modalStub } from './helpers';
 
 jest.mock('@/i18n', () => ({ loadToObject: jest.fn().mockResolvedValue(undefined) }));
 
 const fetchMock = jest.fn();
 
-const mountBrowser = async () => {
+const FILE = {
+  name: 'a.zip',
+  parentPath: '',
+  size: 1,
+  isDirectory: false,
+  capabilities: ['DOWNLOAD'],
+  flags: [],
+};
+
+const LARGE_FILE = { ...FILE, size: 2_000_000_000 };
+
+const writeText = jest.fn();
+
+const openMock = jest.fn();
+
+const mountBrowser = async (guestReadable = false) => {
   const wrapper = mount(FileBrowserDerivate, {
     propsData: {
       baseUrl: 'https://example.org/',
       objectId: 'mir_mods_00000001',
       derivateId: 'mir_derivate_00000001',
+      guestReadable,
     },
+    stubs: { BModal: modalStub },
   });
   await flush();
   await flush();
@@ -40,7 +57,14 @@ const mountBrowser = async () => {
 beforeEach(() => {
   fetchMock.mockReset();
   window.fetch = fetchMock;
+  openMock.mockReset();
+  window.open = openMock;
+  writeText.mockReset();
+  writeText.mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
 });
+
+const commandOf = (wrapper: Wrapper<Vue>) => (wrapper.find('input[readonly]').element as HTMLInputElement).value;
 
 describe('FileBrowserDerivate', () => {
   it('lists the files of the store', async () => {
@@ -69,5 +93,54 @@ describe('FileBrowserDerivate', () => {
     const wrapper = await mountBrowser();
     expect(wrapper.find('.alert-danger').text()).toContain('Store is not available');
     expect(wrapper.find('table').exists()).toBe(false);
+  });
+
+  it('downloads small files directly', async () => {
+    fetchMock.mockResolvedValueOnce(fakeResponse([FILE]))
+      .mockResolvedValueOnce(fakeResponse({ url: 'https://s3.example.org/a.zip?sig=1' }));
+    const wrapper = await mountBrowser();
+    await wrapper.find('tbody a[aria-label]').trigger('click');
+    await flush();
+    expect(openMock).toHaveBeenCalledWith('https://s3.example.org/a.zip?sig=1');
+    expect(wrapper.find('input[readonly]').exists()).toBe(false);
+  });
+
+  it('recommends a command with the contents url for large guest readable files', async () => {
+    fetchMock.mockResolvedValue(fakeResponse([LARGE_FILE]));
+    const wrapper = await mountBrowser(true);
+    await wrapper.find('tbody a[aria-label]').trigger('click');
+    await flush();
+    const command = "curl -L -C - -o 'a.zip' 'https://example.org/api/v2/objects/mir_mods_00000001/derivates/"
+      + "mir_derivate_00000001/external/contents/a.zip'";
+    expect(commandOf(wrapper)).toBe(command);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(openMock).not.toHaveBeenCalled();
+    await wrapper.find('.input-group-append button').trigger('click');
+    await flush();
+    expect(writeText).toHaveBeenCalledWith(command);
+  });
+
+  it('recommends a command with the download url for other large files', async () => {
+    fetchMock.mockResolvedValueOnce(fakeResponse([LARGE_FILE]))
+      .mockResolvedValueOnce(fakeResponse({ url: '/esp/mir_derivate_00000001/a.zip?token=t' }));
+    const wrapper = await mountBrowser();
+    await wrapper.find('tbody a[aria-label]').trigger('click');
+    await flush();
+    expect(fetchMock.mock.calls[1][0]).toMatch(/\/external\/download-url\/a\.zip$/);
+    expect(commandOf(wrapper)).toBe(
+      `curl -C - -o 'a.zip' '${window.location.origin}/esp/mir_derivate_00000001/a.zip?token=t'`,
+    );
+    expect(openMock).not.toHaveBeenCalled();
+  });
+
+  it('downloads large files in the browser on request', async () => {
+    fetchMock.mockResolvedValueOnce(fakeResponse([LARGE_FILE]))
+      .mockResolvedValueOnce(fakeResponse({ url: 'https://s3.example.org/a.zip?sig=1' }));
+    const wrapper = await mountBrowser(true);
+    await wrapper.find('tbody a[aria-label]').trigger('click');
+    await flush();
+    await wrapper.find('.btn-primary').trigger('click');
+    await flush();
+    expect(openMock).toHaveBeenCalledWith('https://s3.example.org/a.zip?sig=1');
   });
 });

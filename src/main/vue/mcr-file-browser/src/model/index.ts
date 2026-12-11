@@ -57,6 +57,7 @@ export type StoreDerivate = {
   canEdit: boolean;
   canManage: boolean;
   canDelete: boolean;
+  guestReadable?: boolean;
 };
 
 export type DownloadProxy = {

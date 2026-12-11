@@ -151,6 +151,21 @@ export const getDownloadToken = (
   },
 });
 
+export const getContentsUrl = (
+  baseUrl: string,
+  objectId: string,
+  derivateId: string,
+  path: string,
+) => `${getStoreUrl(baseUrl, objectId, derivateId)}/contents/${encodePath(path)}`;
+
+const quoteShell = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+
+export const getCurlCommand = (url: string, fileName: string, followRedirect: boolean) => (
+  ['curl', followRedirect ? '-L' : null, '-C', '-', '-o', quoteShell(fileName), quoteShell(url)]
+    .filter((part) => part !== null)
+    .join(' ')
+);
+
 export const listDirectory = (
   baseUrl: string,
   objectId: string,

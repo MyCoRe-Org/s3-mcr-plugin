@@ -272,6 +272,20 @@ With the download proxy `internal`, the redirect stays on the host of the applic
 again, but the proxy servlet does not forward them.
 Do not use `--location-trusted`, a presigned url is rejected if credentials are sent in addition.
 
+### Download large files
+Large files are best downloaded with curl, which resumes an interrupted download with `-C -`.
+When downloading a file of 1 GB or more, the file browser recommends such a command.
+Files that a guest can read are requested by their path, the command stays valid and can be repeated:
+```
+curl -L -C - -o file.zip "$STORE/contents/dir/file.zip"
+```
+For other files, the command contains the download url, which is only valid as configured by
+`MCR.ExternalStore.DownloadUrl.Validity` and has to be copied again afterwards.
+Scripts with credentials can always request the path, every request gets a new download url:
+```
+curl -L -u user -C - -o file.zip "$STORE/contents/dir/file.zip"
+```
+
 ### Limitations
 Paths are addressed by path segments.
 Keys with empty segments (e.g. `a//b`) or with the segments `.` and `..` cannot be accessed,

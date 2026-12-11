@@ -25,6 +25,7 @@ import org.mycore.access.MCRAccessBaseImpl;
 import org.mycore.access.MCRAccessManager;
 import org.mycore.common.MCRSessionMgr;
 import org.mycore.common.MCRSystemUserInformation;
+import org.mycore.common.MCRUserInformation;
 
 /**
  * Grants every permission except the denied ones.
@@ -32,6 +33,8 @@ import org.mycore.common.MCRSystemUserInformation;
 public class MCRExternalStoreTestAccess extends MCRAccessBaseImpl {
 
     private static final Set<String> DENIED = new HashSet<>();
+
+    private static final Set<String> DENIED_FOR_GUEST = new HashSet<>();
 
     /**
      * Denies a privilege, except for {@link MCRSystemUserInformation#JANITOR}.
@@ -44,10 +47,21 @@ public class MCRExternalStoreTestAccess extends MCRAccessBaseImpl {
     }
 
     /**
+     * Denies a privilege for {@link MCRSystemUserInformation#GUEST}.
+     *
+     * @param privilege privilege
+     */
+    public static void denyGuest(String privilege) {
+        DENIED_FOR_GUEST.add(privilege);
+        MCRAccessManager.invalidPermissionCache(privilege);
+    }
+
+    /**
      * Grants all permissions.
      */
     public static void reset() {
         DENIED.clear();
+        DENIED_FOR_GUEST.clear();
     }
 
     @Override
@@ -61,8 +75,10 @@ public class MCRExternalStoreTestAccess extends MCRAccessBaseImpl {
     }
 
     private static boolean isDenied(String permission) {
-        return DENIED.contains(permission)
-            && MCRSessionMgr.getCurrentSession().getUserInformation() != MCRSystemUserInformation.JANITOR;
+        final MCRUserInformation userInformation = MCRSessionMgr.getCurrentSession().getUserInformation();
+        return DENIED.contains(permission) && userInformation != MCRSystemUserInformation.JANITOR
+            || DENIED_FOR_GUEST.contains(permission)
+                && MCRSystemUserInformation.GUEST.getUserID().equals(userInformation.getUserID());
     }
 
 }

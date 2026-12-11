@@ -21,68 +21,78 @@
     <div v-if="!loaded" class="text-center my-3">
       <b-spinner :label="i18n.loading"></b-spinner>
     </div>
-    <template v-else-if="current !== null || canCreate">
-      <h3>{{ i18n.headline }}</h3>
-      <div class="card mb-3">
-        <div class="card-header d-flex align-items-center py-2">
-          <div class="flex-grow-1 mr-2 text-truncate">
-            <template v-if="storeDerivates.length > 1">
-              <label class="sr-only" for="mcr-fb-store">{{ i18n.selectStore }}</label>
-              <select id="mcr-fb-store" v-model="current" class="custom-select custom-select-sm">
-                <option v-for="derivate in storeDerivates" :value="derivate" :key="derivate.id">
-                  {{ derivate.title }}
-                </option>
-              </select>
-            </template>
-            <strong v-else-if="current !== null">{{ current.title }}</strong>
+    <template v-else>
+      <div v-for="derivate in storeDerivates" :key="derivate.id" class="file_box">
+        <div class="row header">
+          <div class="col-12">
+            <div class="headline">
+              <div class="title">
+                <a
+                  href="#"
+                  class="btn btn-primary btn-sm file_toggle dropdown-toggle"
+                  :aria-controls="`mcr-fb-${derivate.id}-files`"
+                  :aria-expanded="collapsed[derivate.id] ? 'false' : 'true'"
+                  v-on:click.prevent="toggle(derivate)">
+                  <span>{{ derivate.title }}</span>
+                </a>
+              </div>
+              <b-dropdown
+                v-if="hasActions(derivate)"
+                class="float-right options"
+                variant="secondary"
+                right>
+                <template #button-content>
+                  <i class="fas fa-cog" aria-hidden="true" /> {{ i18n.actions }}
+                </template>
+                <b-dropdown-item
+                  v-if="canCreate"
+                  v-on:click="openDialog(derivate, 'mcr-fb-create')">
+                  {{ i18n.addBucket }}
+                </b-dropdown-item>
+                <b-dropdown-item
+                  v-if="derivate.canManage"
+                  v-on:click="openDialog(derivate, 'mcr-fb-settings')">
+                  {{ i18n.settings }}
+                </b-dropdown-item>
+                <b-dropdown-item
+                  v-if="derivate.canEdit"
+                  :href="`${baseUrl}editor/editor-derivate.xed?derivateid=${derivate.id}`">
+                  {{ i18n.manageDerivate }}
+                </b-dropdown-item>
+                <b-dropdown-item
+                  v-if="derivate.canDelete"
+                  v-on:click="openDialog(derivate, 'mcr-fb-delete')">
+                  {{ i18n.deleteBucket }}
+                </b-dropdown-item>
+              </b-dropdown>
+              <div class="clearfix" />
+            </div>
           </div>
-          <b-dropdown
-            v-if="hasActions"
-            variant="link"
-            size="sm"
-            right
-            toggle-class="text-decoration-none p-0">
-            <template #button-content>
-              <i class="fas fa-cog mr-1" aria-hidden="true" />{{ i18n.actions }}
-            </template>
-            <b-dropdown-item v-if="canCreate" v-b-modal.mcr-fb-create>
-              <i class="fas fa-plus fa-fw mr-1" aria-hidden="true" />{{ i18n.addBucket }}
-            </b-dropdown-item>
-            <template v-if="current !== null">
-              <b-dropdown-item v-if="current.canManage" v-b-modal.mcr-fb-settings>
-                <i class="fas fa-sliders-h fa-fw mr-1" aria-hidden="true" />{{ i18n.settings }}
-              </b-dropdown-item>
-              <b-dropdown-item v-if="current.canEdit"
-                :href="`${baseUrl}editor/editor-derivate.xed?derivateid=${current.id}`">
-                <i class="fas fa-pen fa-fw mr-1" aria-hidden="true" />{{ i18n.manageDerivate }}
-              </b-dropdown-item>
-              <b-dropdown-divider v-if="current.canDelete" />
-              <b-dropdown-item v-if="current.canDelete" v-b-modal.mcr-fb-delete>
-                <i class="fas fa-trash fa-fw mr-1" aria-hidden="true" />{{ i18n.deleteBucket }}
-              </b-dropdown-item>
-            </template>
-          </b-dropdown>
         </div>
-        <div v-if="current !== null" class="card-body p-0">
-          <b-alert :show="indexStatus === 'PENDING'" variant="info" class="m-2">
+        <div
+          v-show="!collapsed[derivate.id]"
+          :id="`mcr-fb-${derivate.id}-files`"
+          class="file_box_files">
+          <b-alert :show="indexStatuses[derivate.id] === 'PENDING'" variant="info" class="m-2">
             <b-spinner small class="mr-2" />{{ i18n.indexPending }}
           </b-alert>
-          <b-alert :show="indexStatus === 'FAILED'" variant="danger" class="m-2">
+          <b-alert :show="indexStatuses[derivate.id] === 'FAILED'" variant="danger" class="m-2">
             {{ i18n.indexFailed }}
           </b-alert>
-          <file-browser-derivate :key="`${current.id}-${reloadKey}`"
-                                 :base-url="baseUrl"
-                                 :object-id="objectId"
-                                 :derivate-id="current.id"
-                                 :token="token"
-          />
+          <file-browser-derivate
+            :key="`${derivate.id}-${reloadKeys[derivate.id] || 0}`"
+            :base-url="baseUrl"
+            :object-id="objectId"
+            :derivate-id="derivate.id"
+            :guest-readable="derivate.guestReadable === true"
+            :token="token" />
         </div>
-        <div v-else class="card-body text-center text-muted">
-          <p>{{ i18n.noStores }}</p>
-          <b-button variant="primary" size="sm" v-b-modal.mcr-fb-create>
-            <i class="fas fa-plus mr-1" aria-hidden="true" />{{ i18n.addBucket }}
-          </b-button>
-        </div>
+      </div>
+      <div v-if="storeDerivates.length === 0 && canCreate" class="text-center text-muted my-3">
+        <p>{{ i18n.noStores }}</p>
+        <b-button variant="primary" size="sm" v-b-modal.mcr-fb-create>
+          <i class="fas fa-plus mr-1" aria-hidden="true" />{{ i18n.addBucket }}
+        </b-button>
       </div>
     </template>
 
@@ -128,7 +138,6 @@ import {
   BAlert,
   BButton,
   BDropdown,
-  BDropdownDivider,
   BDropdownItem,
   BModal,
   BSpinner,
@@ -158,7 +167,6 @@ const INDEX_POLL_INTERVAL = 5000;
     BAlert,
     BButton,
     BDropdown,
-    BDropdownDivider,
     BDropdownItem,
     BModal,
     BSpinner,
@@ -199,15 +207,15 @@ export default class FileBrowser extends Vue {
 
   deleteErrorMessage: string | null = null;
 
-  reloadKey = 0;
+  reloadKeys: Record<string, number> = {};
+
+  collapsed: Record<string, boolean> = {};
 
   pollTimer: number | null = null;
 
   i18n: Record<string, string> = {
-    headline: '',
     loading: '',
     actions: '',
-    selectStore: '',
     addBucket: '',
     settings: '',
     manageDerivate: '',
@@ -220,14 +228,18 @@ export default class FileBrowser extends Vue {
     cancel: '',
   };
 
-  get indexStatus(): IndexStatus | null {
-    return this.current === null ? null : this.indexStatuses[this.current.id] ?? null;
+  hasActions(derivate: StoreDerivate): boolean {
+    return this.canCreate || derivate.canEdit || derivate.canManage || derivate.canDelete;
   }
 
-  get hasActions(): boolean {
-    const { current } = this;
-    return this.canCreate
-      || (current !== null && (current.canEdit || current.canManage || current.canDelete));
+  toggle(derivate: StoreDerivate): void {
+    this.$set(this.collapsed, derivate.id, !this.collapsed[derivate.id]);
+  }
+
+  async openDialog(derivate: StoreDerivate, modalId: string): Promise<void> {
+    this.current = derivate;
+    await this.$nextTick();
+    this.$root.$emit('bv::show::modal', modalId);
   }
 
   async created(): Promise<void> {
@@ -270,9 +282,7 @@ export default class FileBrowser extends Vue {
           const store: StoreInfo = await response.json();
           if (store.indexStatus !== IndexStatus.PENDING) {
             this.$set(this.indexStatuses, pending[i], store.indexStatus);
-            if (this.current !== null && this.current.id === pending[i]) {
-              this.reloadKey += 1;
-            }
+            this.$set(this.reloadKeys, pending[i], (this.reloadKeys[pending[i]] ?? 0) + 1);
           }
         }
       }));

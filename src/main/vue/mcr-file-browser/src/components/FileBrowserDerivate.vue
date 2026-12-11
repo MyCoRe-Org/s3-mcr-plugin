@@ -38,6 +38,47 @@
       v-on:fileClicked="fileClickedFileTableView"
       v-on:fileDownloadClicked="fileDownloadClickedFileTableView"
     />
+    <b-modal
+      :id="`mcr-fb-${derivateId}-large-download`"
+      v-model="largeDownloadShown"
+      :title="i18n.largeDownloadTitle"
+      size="lg"
+      v-on:hidden="largeDownload = null">
+      <p>{{ i18n.largeDownloadText }}</p>
+      <div v-if="commandLoading" class="text-center my-2">
+        <b-spinner small :label="i18n.loading"></b-spinner>
+      </div>
+      <template v-else-if="command !== null">
+        <label :for="`mcr-fb-${derivateId}-command`">{{ i18n.command }}</label>
+        <div class="input-group">
+          <input
+            :id="`mcr-fb-${derivateId}-command`"
+            class="form-control text-monospace"
+            type="text"
+            readonly
+            :value="command"
+            v-on:focus="$event.target.select()">
+          <div class="input-group-append">
+            <button class="btn btn-outline-secondary" type="button" v-on:click="copyCommand">
+              <i class="fas" :class="commandCopied ? 'fa-check' : 'fa-copy'" aria-hidden="true" />
+              {{ commandCopied ? i18n.commandCopied : i18n.commandCopy }}
+            </button>
+          </div>
+        </div>
+        <small v-if="!guestReadable" class="form-text text-muted">{{ i18n.commandExpires }}</small>
+      </template>
+      <b-alert :show="commandError !== null" variant="danger" class="mt-2 mb-0">
+        {{ commandError }}
+      </b-alert>
+      <template #modal-footer>
+        <button type="button" class="btn btn-secondary" v-on:click="largeDownloadShown = false">
+          {{ i18n.cancel }}
+        </button>
+        <button type="button" class="btn btn-primary" v-on:click="downloadAnyway">
+          {{ i18n.downloadAnyway }}
+        </button>
+      </template>
+    </b-modal>
   </div>
 </template>
 
@@ -56,15 +97,36 @@ import {
   FileFlag,
   Token,
 } from '@/model';
-import { BAlert, BSpinner } from 'bootstrap-vue';
+import { BAlert, BModal, BSpinner } from 'bootstrap-vue';
 import I18n from '@/i18n';
-import { getDownloadToken, getErrorMessage, listDirectory } from '@/api/Client';
+import {
+  getContentsUrl,
+  getCurlCommand,
+  getDownloadToken,
+  getErrorMessage,
+  listDirectory,
+} from '@/api/Client';
+
+const LARGE_FILE_SIZE = 1e9;
+
+const copyToClipboard = async (text: string): Promise<boolean> => {
+  if (!navigator.clipboard) {
+    return false;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    return false;
+  }
+};
 
 @Component({
   components: {
     BreadcrumbView,
     FileTableView,
     BAlert,
+    BModal,
     BSpinner,
   },
 })
@@ -89,6 +151,9 @@ export default class FileBrowserDerivate extends Vue {
   })
   token?: Token;
 
+  @Prop({ type: Boolean, default: false })
+  guestReadable!: boolean;
+
   directoryPath = '';
 
   files: FileInfo[] = [];
@@ -101,10 +166,30 @@ export default class FileBrowserDerivate extends Vue {
 
   listFailed = false;
 
+  largeDownload: FileInfo | null = null;
+
+  largeDownloadShown = false;
+
+  command: string | null = null;
+
+  commandLoading = false;
+
+  commandCopied = false;
+
+  commandError: string | null = null;
+
   i18n: Record<string, string> = {
     loading: '',
     root: '',
     listError: '',
+    command: '',
+    commandCopy: '',
+    commandCopied: '',
+    commandExpires: '',
+    largeDownloadTitle: '',
+    largeDownloadText: '',
+    downloadAnyway: '',
+    cancel: '',
     downloadError: '',
   };
 
@@ -191,6 +276,22 @@ export default class FileBrowserDerivate extends Vue {
     if (file.capabilities.indexOf(FileCapability.DOWNLOAD) === -1) {
       return;
     }
+    if ((file.size ?? 0) >= LARGE_FILE_SIZE) {
+      await this.showLargeDownload(file);
+      return;
+    }
+    await this.download(file);
+  }
+
+  async downloadAnyway(): Promise<void> {
+    const file = this.largeDownload;
+    this.largeDownloadShown = false;
+    if (file !== null) {
+      await this.download(file);
+    }
+  }
+
+  async download(file: FileInfo): Promise<void> {
     this.errorMessage = null;
     try {
       const resp = await getDownloadToken(
@@ -212,6 +313,51 @@ export default class FileBrowserDerivate extends Vue {
       }
     } catch (e) {
       this.errorMessage = `${this.i18n.downloadError} ${e}`;
+    }
+  }
+
+  async showLargeDownload(file: FileInfo): Promise<void> {
+    this.largeDownload = file;
+    this.command = null;
+    this.commandCopied = false;
+    this.commandError = null;
+    this.commandLoading = true;
+    this.largeDownloadShown = true;
+    try {
+      this.command = await this.createCommand(file);
+    } catch (e) {
+      this.commandError = `${this.i18n.downloadError} ${e instanceof Error ? e.message : e}`;
+    } finally {
+      this.commandLoading = false;
+    }
+  }
+
+  async createCommand(file: FileInfo): Promise<string> {
+    const path = this.getPath(file);
+    if (this.guestReadable) {
+      return getCurlCommand(
+        getContentsUrl(this.baseUrl, this.objectId, this.derivateId, path),
+        file.name,
+        true,
+      );
+    }
+    const resp = await getDownloadToken(
+      this.baseUrl,
+      this.objectId,
+      this.derivateId,
+      path,
+      this.token,
+    );
+    if (!resp.ok) {
+      throw new Error(await getErrorMessage(resp));
+    }
+    const { url } = await resp.json();
+    return getCurlCommand(new URL(url, window.location.href).href, file.name, false);
+  }
+
+  async copyCommand(): Promise<void> {
+    if (this.command !== null) {
+      this.commandCopied = await copyToClipboard(this.command);
     }
   }
 

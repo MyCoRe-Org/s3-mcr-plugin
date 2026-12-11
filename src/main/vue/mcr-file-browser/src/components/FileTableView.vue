@@ -18,14 +18,22 @@
 
 <template>
   <div class="mcr-file-table-view">
-    <div v-if="fs.length > filterThreshold" class="px-2 pt-2">
-      <label class="sr-only" :for="`${idPrefix}-filter`">{{ i18n.filter }}</label>
-      <input
-        :id="`${idPrefix}-filter`"
-        v-model="filter"
-        class="form-control form-control-sm"
-        type="search"
-        :placeholder="i18n.filter">
+    <div
+      v-if="fs.length > filterThreshold"
+      class="mcr-file-table-toolbar d-flex align-items-center justify-content-between px-2 py-2">
+      <small class="text-muted">{{ totalRows }} {{ i18n.entries }}</small>
+      <div class="input-group input-group-sm mcr-file-table-filter">
+        <div class="input-group-prepend">
+          <span class="input-group-text"><i class="fas fa-search" aria-hidden="true" /></span>
+        </div>
+        <label class="sr-only" :for="`${idPrefix}-filter`">{{ i18n.filter }}</label>
+        <input
+          :id="`${idPrefix}-filter`"
+          v-model="filter"
+          class="form-control"
+          type="search"
+          :placeholder="i18n.filter">
+      </div>
     </div>
     <b-table
       :id="`${idPrefix}-table`"
@@ -40,6 +48,7 @@
       :empty-filtered-text="i18n.emptyFiltered"
       show-empty
       hover
+      striped
       small
       class="mb-0"
       v-on:filtered="onFiltered">
@@ -52,15 +61,10 @@
       </template>
       <template #cell(name)="data">
         <i class="fa-fw mr-1 text-muted" :class="getIcon(data.item)" aria-hidden="true" />
-        <a v-if="isNavigable(data.item)" href="#" v-on:click.prevent="fileClicked(data.item)">
-          {{ data.item.name }}
-        </a>
         <a
-          v-else-if="isDownloadable(data.item)"
+          v-if="isNavigable(data.item)"
           href="#"
-          v-on:click.prevent="fileDownloadClicked(data.item)">
-          {{ data.item.name }}
-        </a>
+          v-on:click.prevent="fileClicked(data.item)">{{ data.item.name }}</a>
         <span v-else>{{ data.item.name }}</span>
       </template>
       <template #cell(lastModified)="data">
@@ -80,15 +84,18 @@
           v-on:click.prevent="fileDownloadClicked(data.item)">
           <i class="fas fa-download" aria-hidden="true" />
         </a>
+
       </template>
     </b-table>
-    <div
+    <b-pagination
       v-if="totalRows > perPage"
-      class="d-flex justify-content-between align-items-center px-2 pt-2">
-      <small class="text-muted">{{ totalRows }} {{ i18n.entries }}</small>
-      <b-pagination v-model="currentPage" :per-page="perPage" :total-rows="totalRows"
-        :aria-controls="`${idPrefix}-table`" size="sm" class="mb-0" />
-    </div>
+      v-model="currentPage"
+      :per-page="perPage"
+      :total-rows="totalRows"
+      :aria-controls="`${idPrefix}-table`"
+      size="sm"
+      align="center"
+      class="mt-2 mb-0" />
   </div>
 </template>
 
@@ -104,6 +111,8 @@ import { BPagination, BTable } from 'bootstrap-vue';
 import { FileCapability, FileFlag, FileInfo } from '@/model';
 
 const SIZE_UNITS = ['bytes', 'kB', 'MB', 'GB', 'TB', 'PB'];
+
+const ARCHIVE_EXTENSIONS = ['7z', 'bz2', 'gz', 'rar', 'tar', 'tgz', 'xz', 'zip'];
 
 @Component({
   components: {
@@ -156,7 +165,7 @@ export default class FileTableView extends Vue {
       {
         key: 'size', label: this.i18n.fileSize, sortable: true, class: 'text-nowrap text-right',
       },
-      { key: 'download', label: '', class: 'text-right' },
+      { key: 'download', label: '', class: 'text-right text-nowrap' },
     ];
   }
 
@@ -188,10 +197,11 @@ export default class FileTableView extends Vue {
     if (file.isDirectory) {
       return 'fas fa-folder';
     }
-    if (file.flags.includes(FileFlag.ARCHIVE)) {
+    const extension = file.name.includes('.') ? file.name.split('.').pop()?.toLowerCase() : undefined;
+    if (file.flags.includes(FileFlag.ARCHIVE) || ARCHIVE_EXTENSIONS.includes(extension ?? '')) {
       return 'fas fa-file-archive';
     }
-    return 'far fa-file';
+    return 'fas fa-file';
   }
 
   fileClicked(file: FileInfo): void {
@@ -231,3 +241,13 @@ export default class FileTableView extends Vue {
   }
 }
 </script>
+
+<style scoped>
+.mcr-file-table-toolbar {
+  border-bottom: 1px solid #dee2e6;
+}
+
+.mcr-file-table-filter {
+  max-width: 16rem;
+}
+</style>

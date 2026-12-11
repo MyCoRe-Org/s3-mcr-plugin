@@ -43,9 +43,10 @@ const mountTable = (fs: FileInfo[], isRoot = true) => mount(FileTableView, {
 });
 
 describe('FileTableView', () => {
-  it('emits a download when a file name is clicked', async () => {
+  it('emits a download only from the download button', async () => {
     const wrapper = mountTable([file('a.txt')]);
-    await wrapper.find('tbody td a').trigger('click');
+    expect(wrapper.find('tbody td:first-child a').exists()).toBe(false);
+    await wrapper.find('tbody a[aria-label]').trigger('click');
     expect(wrapper.emitted('fileDownloadClicked')?.[0][0].name).toBe('a.txt');
   });
 
