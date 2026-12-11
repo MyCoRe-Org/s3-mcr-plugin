@@ -31,7 +31,23 @@ const getStoreUrl = (baseUrl: string, objectId: string, derivateId: string) => (
 
 const encodePath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
 
-const getAuthorization = (token?: Token) => `${token?.tokenType} ${token?.accessToken}`;
+const getAuthorization = (token?: Token) => {
+  if (!token) {
+    return undefined;
+  }
+
+  return `${token.tokenType} ${token.accessToken}`;
+};
+
+const getAuthorizationHeaders = (token?: Token): HeadersInit => {
+  if (!token) {
+    return {};
+  }
+
+  return {
+    Authorization: `${token.tokenType} ${token.accessToken}`,
+  };
+};
 
 export const getErrorMessage = async (response: Response): Promise<string> => {
   try {
@@ -49,9 +65,7 @@ export const deleteDerivate = (
   token?: Token,
 ) => fetch(`${getObjectUrl(baseUrl, objectId)}/derivates/${derivateId}`, {
   method: 'DELETE',
-  headers: {
-    Authorization: getAuthorization(token),
-  },
+  headers: getAuthorizationHeaders(token),
 });
 
 export const createS3Store = (
@@ -65,7 +79,7 @@ export const createS3Store = (
   method: 'POST',
   headers: {
     'Content-Type': 'application/json',
-    Authorization: getAuthorization(token),
+    ...getAuthorizationHeaders(token),
   },
   body: JSON.stringify({
     type: 's3',
@@ -85,7 +99,7 @@ export const updateStoreSettings = (
   method: 'PUT',
   headers: {
     'Content-Type': 'application/json',
-    Authorization: getAuthorization(token),
+    ...getAuthorizationHeaders(token),
   },
   body: JSON.stringify(toSettingsRequest(bucketSettings)),
 });
@@ -100,7 +114,7 @@ export const updateDownloadProxy = (
   method: 'PUT',
   headers: {
     'Content-Type': 'application/json',
-    Authorization: getAuthorization(token),
+    ...getAuthorizationHeaders(token),
   },
   body: JSON.stringify({ id: downloadProxy }),
 });
@@ -113,7 +127,7 @@ export const getStore = (
 ) => fetch(getStoreUrl(baseUrl, objectId, derivateId), {
   headers: {
     Accept: 'application/json',
-    Authorization: getAuthorization(token),
+    ...getAuthorizationHeaders(token),
   },
 });
 
@@ -125,7 +139,7 @@ export const getStoreSettings = (
 ) => fetch(`${getStoreUrl(baseUrl, objectId, derivateId)}/settings`, {
   headers: {
     Accept: 'application/json',
-    Authorization: getAuthorization(token),
+    ...getAuthorizationHeaders(token),
   },
 });
 
@@ -135,7 +149,7 @@ export const getDownloadProxies = (
 ) => fetch(`${baseUrl}api/v2/external/download-proxies`, {
   headers: {
     Accept: 'application/json',
-    Authorization: getAuthorization(token),
+    ...getAuthorizationHeaders(token),
   },
 });
 
@@ -146,9 +160,7 @@ export const getDownloadToken = (
   path: string,
   token?: Token,
 ) => fetch(`${getStoreUrl(baseUrl, objectId, derivateId)}/download-url/${encodePath(path)}`, {
-  headers: {
-    Authorization: getAuthorization(token),
-  },
+  headers: getAuthorizationHeaders(token),
 });
 
 export const getContentsUrl = (
@@ -178,7 +190,7 @@ export const listDirectory = (
   return fetch(url, {
     headers: {
       Accept: 'application/json',
-      Authorization: getAuthorization(token),
+      ...getAuthorizationHeaders(token),
     },
   });
 };

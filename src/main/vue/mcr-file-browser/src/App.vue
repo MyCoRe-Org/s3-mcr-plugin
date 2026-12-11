@@ -202,7 +202,7 @@ export default class FileBrowser extends Vue {
 
   indexStatuses: Record<string, IndexStatus> = {};
 
-  token?: Token;
+  token: Token | undefined = undefined;
 
   loaded = false;
 
