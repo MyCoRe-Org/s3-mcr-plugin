@@ -18,13 +18,22 @@
 
 <template>
   <div>
-    <div>
-      <BreadcrumbView :crumbs="crumbs" v-on:crumbClicked="crumbClickedBreadCrumbView"/>
+    <BreadcrumbView
+      v-if="crumbs.length > 1"
+      :crumbs="crumbs"
+      v-on:crumbClicked="crumbClickedBreadCrumbView"/>
+    <b-alert :show="errorMessage !== null" variant="danger" class="m-2" dismissible
+      v-on:dismissed="errorMessage = null">
+      {{ errorMessage }}
+    </b-alert>
+    <div v-if="loading" class="text-center my-3">
+      <b-spinner :label="i18n.loading"></b-spinner>
     </div>
-    <div v-if="loading" class="text-center">
-      <b-spinner label="Spinning"></b-spinner>
-    </div>
-    <FileTableView v-else :fs="files" :isRoot="crumbs.length === 1"
+    <FileTableView
+      v-else
+      :fs="files"
+      :isRoot="crumbs.length <= 1"
+      :id-prefix="`mcr-fb-${derivateId}`"
       v-on:backButtonClicked="backButtonClickedFileTableView"
       v-on:fileClicked="fileClickedFileTableView"
       v-on:fileDownloadClicked="fileDownloadClickedFileTableView"
@@ -47,13 +56,15 @@ import {
   FileFlag,
   Token,
 } from '@/model';
-import { BSpinner } from 'bootstrap-vue';
-import { getDownloadToken, listDirectory } from '@/api/Client';
+import { BAlert, BSpinner } from 'bootstrap-vue';
+import I18n from '@/i18n';
+import { getDownloadToken, getErrorMessage, listDirectory } from '@/api/Client';
 
 @Component({
   components: {
     BreadcrumbView,
     FileTableView,
+    BAlert,
     BSpinner,
   },
 })
@@ -74,11 +85,6 @@ export default class FileBrowserDerivate extends Vue {
   derivateId!: string;
 
   @Prop({
-    required: true,
-  })
-  title!: string;
-
-  @Prop({
     required: false,
   })
   token?: Token;
@@ -91,6 +97,15 @@ export default class FileBrowserDerivate extends Vue {
 
   loading = false;
 
+  errorMessage: string | null = null;
+
+  i18n: Record<string, string> = {
+    loading: '',
+    root: '',
+    listError: '',
+    downloadError: '',
+  };
+
   breadcrumbChange(path: string): void {
     this.crumbs = [];
     const until = [];
@@ -100,7 +115,7 @@ export default class FileBrowserDerivate extends Vue {
         until.push(crumbLabels[i]);
         this.crumbs.push({
           id: `${until.join('/')}`,
-          label: until.length === 1 && this.title !== undefined ? this.title : crumbLabels[i],
+          label: until.length === 1 ? this.i18n.root : crumbLabels[i],
         });
       }
     }
@@ -108,6 +123,7 @@ export default class FileBrowserDerivate extends Vue {
 
   async onDirectoryChange(): Promise<void> {
     this.loading = true;
+    this.errorMessage = null;
     this.files = [];
     try {
       if (this.directoryPath !== '') {
@@ -123,7 +139,7 @@ export default class FileBrowserDerivate extends Vue {
         this.token,
       );
       if (!resp.ok) {
-        console.error('Error while loading directory');
+        this.errorMessage = `${this.i18n.listError} ${await getErrorMessage(resp)}`;
         return;
       }
       this.files = await resp.json();
@@ -132,13 +148,13 @@ export default class FileBrowserDerivate extends Vue {
     }
   }
 
-  created(): void {
+  async created(): Promise<void> {
+    await I18n.loadToObject(this.i18n);
     this.onDirectoryChange();
   }
 
   @Watch('objectId')
   @Watch('baseUrl')
-  @Watch('rootId')
   onPropChange(): void {
     this.onDirectoryChange();
   }
@@ -174,7 +190,7 @@ export default class FileBrowserDerivate extends Vue {
         this.token,
       );
       if (!resp.ok) {
-        console.error('Error while downloading file');
+        this.errorMessage = `${this.i18n.downloadError} ${await getErrorMessage(resp)}`;
         return;
       }
       const { url } = await resp.json();

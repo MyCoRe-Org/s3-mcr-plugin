@@ -18,114 +18,180 @@
 
 <template>
   <div class="mcr-file-table-view">
-    <b-table id="file-table" :current-page="currentPage" :fields="fields"
-        :sort-compare-options="{ numeric: true }" :items="fs" :per-page="perPage" hover striped>
-      <template #head(download)="">
-        <span> </span>
-      </template>
-      <template #head(name)="">
-        <span class="text-info clickable">{{ i18n.fileName }} </span>
-      </template>
-      <template #head(lastModified)="">
-        <span class="text-info clickable">{{ i18n.fileDate }} </span>
-      </template>
-      <template #head(size)="">
-        <span class="text-info clickable">{{ i18n.fileSize }} </span>
-      </template>
+    <div v-if="fs.length > filterThreshold" class="px-2 pt-2">
+      <label class="sr-only" :for="`${idPrefix}-filter`">{{ i18n.filter }}</label>
+      <input
+        :id="`${idPrefix}-filter`"
+        v-model="filter"
+        class="form-control form-control-sm"
+        type="search"
+        :placeholder="i18n.filter">
+    </div>
+    <b-table
+      :id="`${idPrefix}-table`"
+      :current-page="currentPage"
+      :fields="fields"
+      :items="fs"
+      :per-page="perPage"
+      :filter="filter"
+      :filter-included-fields="['name']"
+      :sort-compare-options="{ numeric: true }"
+      :empty-text="i18n.empty"
+      :empty-filtered-text="i18n.emptyFiltered"
+      show-empty
+      hover
+      small
+      class="mb-0"
+      v-on:filtered="onFiltered">
       <template #top-row="" v-if="!isRoot">
-        <td></td>
-        <td colspan="4"><a href="#" v-on:click.prevent="backButtonClicked">..</a></td>
-      </template>
-      <template #cell(download)="data">
-        <span>
-          <a v-if="!data.item.isDirectory
-            && data.item.capabilities.indexOf('DOWNLOAD') !== -1" href="#"
-            v-on:click.prevent="fileDownloadClicked(data.item)">
-            <i class="fa fa-download" />
+        <td colspan="4">
+          <a href="#" v-on:click.prevent="backButtonClicked">
+            <i class="fas fa-level-up-alt mr-2" aria-hidden="true" />{{ i18n.parentDirectory }}
           </a>
-        </span>
+        </td>
       </template>
       <template #cell(name)="data">
-        <a v-if="data.item.isDirectory || data.item.flags.indexOf('ARCHIVE') !== -1" href="#"
-           v-on:click.prevent="fileClicked(data.item)"> {{ data.item.name }}</a>
-        <template v-else>
+        <i class="fa-fw mr-1 text-muted" :class="getIcon(data.item)" aria-hidden="true" />
+        <a v-if="isNavigable(data.item)" href="#" v-on:click.prevent="fileClicked(data.item)">
           {{ data.item.name }}
-        </template>
+        </a>
+        <a
+          v-else-if="isDownloadable(data.item)"
+          href="#"
+          v-on:click.prevent="fileDownloadClicked(data.item)">
+          {{ data.item.name }}
+        </a>
+        <span v-else>{{ data.item.name }}</span>
       </template>
       <template #cell(lastModified)="data">
-        <span v-if="data.item.lastModified != null"
-          :title="new Date(data.item.lastModified).toLocaleString()">
-          {{ new Date(data.item.lastModified).toLocaleString() }}
-        </span>
+        <span v-if="data.item.lastModified">{{ formatDate(data.item.lastModified) }}</span>
       </template>
       <template #cell(size)="data">
-        <template v-if="data.item.size > 0">
-          {{ getSizeAsString(data.item.size) }}
-        </template>
+        <span v-if="!data.item.isDirectory && data.item.size != null">
+          {{ formatSize(data.item.size) }}
+        </span>
+      </template>
+      <template #cell(download)="data">
+        <a
+          v-if="isDownloadable(data.item)"
+          href="#"
+          :title="i18n.download"
+          :aria-label="`${i18n.download}: ${data.item.name}`"
+          v-on:click.prevent="fileDownloadClicked(data.item)">
+          <i class="fas fa-download" aria-hidden="true" />
+        </a>
       </template>
     </b-table>
-
-    <b-pagination v-model="currentPage" :fields="fields" :per-page="perPage"
-      :total-rows="fs.length" aria-controls="file-table" align="center"
-      v-show="Math.ceil(fs.length / perPage) > 1" />
+    <div
+      v-if="totalRows > perPage"
+      class="d-flex justify-content-between align-items-center px-2 pt-2">
+      <small class="text-muted">{{ totalRows }} {{ i18n.entries }}</small>
+      <b-pagination v-model="currentPage" :per-page="perPage" :total-rows="totalRows"
+        :aria-controls="`${idPrefix}-table`" size="sm" class="mb-0" />
+    </div>
   </div>
 </template>
 
 <script lang="ts">
-import { Component, Prop, Vue } from 'vue-property-decorator';
+import {
+  Component,
+  Prop,
+  Vue,
+  Watch,
+} from 'vue-property-decorator';
 import I18n from '@/i18n';
-import { BPagination, BTable, BTooltip } from 'bootstrap-vue';
-import { FileInfo } from '@/model';
+import { BPagination, BTable } from 'bootstrap-vue';
+import { FileCapability, FileFlag, FileInfo } from '@/model';
+
+const SIZE_UNITS = ['bytes', 'kB', 'MB', 'GB', 'TB', 'PB'];
 
 @Component({
   components: {
     BPagination,
     BTable,
-    BTooltip,
   },
 })
 export default class FileTableView extends Vue {
-  @Prop({
-    required: true,
-  })
+  @Prop({ required: true })
   fs!: FileInfo[];
 
-  @Prop({
-    required: true,
-  })
+  @Prop({ required: true })
   isRoot!: boolean;
 
-  perPage = 8;
+  @Prop({ required: true })
+  idPrefix!: string;
+
+  perPage = 20;
+
+  filterThreshold = 10;
 
   currentPage = 1;
+
+  filter = '';
+
+  filteredRows: number | null = null;
 
   i18n: Record<string, string> = {
     fileSize: '',
     fileDate: '',
     fileName: '',
+    download: '',
+    filter: '',
+    empty: '',
+    emptyFiltered: '',
+    entries: '',
+    parentDirectory: '',
   };
-
-  fields = [
-    {
-      key: 'download',
-      sortable: false,
-    },
-    {
-      key: 'name',
-      sortable: true,
-    },
-    {
-      key: 'lastModified',
-      sortable: true,
-    },
-    {
-      key: 'size',
-      sortable: true,
-    },
-  ];
 
   async created(): Promise<void> {
     await I18n.loadToObject(this.i18n);
+  }
+
+  get fields(): Record<string, unknown>[] {
+    return [
+      { key: 'name', label: this.i18n.fileName, sortable: true },
+      {
+        key: 'lastModified', label: this.i18n.fileDate, sortable: true, class: 'text-nowrap d-none d-sm-table-cell',
+      },
+      {
+        key: 'size', label: this.i18n.fileSize, sortable: true, class: 'text-nowrap text-right',
+      },
+      { key: 'download', label: '', class: 'text-right' },
+    ];
+  }
+
+  get totalRows(): number {
+    return this.filteredRows ?? this.fs.length;
+  }
+
+  @Watch('fs')
+  onFilesChange(): void {
+    this.currentPage = 1;
+    this.filter = '';
+    this.filteredRows = null;
+  }
+
+  onFiltered(items: FileInfo[]): void {
+    this.filteredRows = items.length;
+    this.currentPage = 1;
+  }
+
+  isNavigable(file: FileInfo): boolean {
+    return file.isDirectory || file.flags.includes(FileFlag.ARCHIVE);
+  }
+
+  isDownloadable(file: FileInfo): boolean {
+    return !file.isDirectory && file.capabilities.includes(FileCapability.DOWNLOAD);
+  }
+
+  getIcon(file: FileInfo): string {
+    if (file.isDirectory) {
+      return 'fas fa-folder';
+    }
+    if (file.flags.includes(FileFlag.ARCHIVE)) {
+      return 'fas fa-file-archive';
+    }
+    return 'far fa-file';
   }
 
   fileClicked(file: FileInfo): void {
@@ -140,49 +206,28 @@ export default class FileTableView extends Vue {
     this.$emit('backButtonClicked');
   }
 
-  getSizeAsString(bytes: number): string {
-    // Values used in MIR
-    const { radix, unit } = { radix: 1e3, unit: ['bytes', 'kB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'] };
-    let result = Math.abs(bytes);
-
-    let loop = 0;
-    // calculate
-    while (result >= radix) {
-      result /= radix;
-      loop += 1;
-    }
-    return `${result.toFixed(1)} ${unit[loop]}`;
+  formatDate(date: string): string {
+    return new Date(date).toLocaleString(document.documentElement.lang || undefined, {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   }
 
-  generateId(file: FileInfo) {
-    return `info${btoa(file.name)}`;
+  formatSize(bytes: number): string {
+    let size = bytes;
+    let unit = 0;
+    while (size >= 1000 && unit < SIZE_UNITS.length - 1) {
+      size /= 1000;
+      unit += 1;
+    }
+    const digits = unit === 0 ? 0 : 1;
+    return `${size.toLocaleString(document.documentElement.lang || undefined, {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    })} ${SIZE_UNITS[unit]}`;
   }
 }
 </script>
-<style scoped>
-.clickable {
-  cursor: pointer;
-}
-
-[aria-sort=ascending] span.text-info:after {
-  font-family: "Font Awesome 5 Free";
-  content: '\f0de';
-  font-weight: 900;
-}
-
-[aria-sort=descending] span.text-info:after {
-  font-family: "Font Awesome 5 Free";
-  content: '\f0dd';
-  font-weight: 900;
-}
-
-[aria-sort=none] span.text-info:after {
-  font-family: "Font Awesome 5 Free";
-  content: '\f0dc';
-  font-weight: 900;
-}
-
-.tooltip {
-  opacity: 1 !important;
-}
-</style>

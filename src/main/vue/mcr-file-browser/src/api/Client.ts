@@ -16,7 +16,12 @@
 * along with MyCoRe.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-import { S3BucketSettings, Token, TokenResponse } from '@/model';
+import {
+  S3BucketSettings,
+  Token,
+  TokenResponse,
+  toSettingsRequest,
+} from '@/model';
 
 const getObjectUrl = (baseUrl: string, objectId: string) => `${baseUrl}api/v2/objects/${objectId}`;
 
@@ -54,6 +59,7 @@ export const createS3Store = (
   objectId: string,
   bucketSettings: S3BucketSettings,
   downloadProxy: string | null,
+  title: string,
   token?: Token,
 ) => fetch(`${getObjectUrl(baseUrl, objectId)}/external`, {
   method: 'POST',
@@ -63,10 +69,40 @@ export const createS3Store = (
   },
   body: JSON.stringify({
     type: 's3',
-    settings: bucketSettings,
+    settings: toSettingsRequest(bucketSettings),
     downloadProxy,
-    title: bucketSettings.bucket,
+    title,
   }),
+});
+
+export const updateStoreSettings = (
+  baseUrl: string,
+  objectId: string,
+  derivateId: string,
+  bucketSettings: S3BucketSettings,
+  token?: Token,
+) => fetch(`${getStoreUrl(baseUrl, objectId, derivateId)}/settings`, {
+  method: 'PUT',
+  headers: {
+    'Content-Type': 'application/json',
+    Authorization: getAuthorization(token),
+  },
+  body: JSON.stringify(toSettingsRequest(bucketSettings)),
+});
+
+export const updateDownloadProxy = (
+  baseUrl: string,
+  objectId: string,
+  derivateId: string,
+  downloadProxy: string | null,
+  token?: Token,
+) => fetch(`${getStoreUrl(baseUrl, objectId, derivateId)}/download-proxy`, {
+  method: 'PUT',
+  headers: {
+    'Content-Type': 'application/json',
+    Authorization: getAuthorization(token),
+  },
+  body: JSON.stringify({ id: downloadProxy }),
 });
 
 export const getStore = (
