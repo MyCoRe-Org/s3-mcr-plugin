@@ -57,7 +57,7 @@
                 <i class="fas fa-pen fa-fw mr-1" aria-hidden="true" />{{ i18n.manageDerivate }}
               </b-dropdown-item>
               <b-dropdown-divider v-if="current.canDelete" />
-              <b-dropdown-item v-if="current.canDelete" v-b-modal.mcr-fb-delete variant="danger">
+              <b-dropdown-item v-if="current.canDelete" v-b-modal.mcr-fb-delete>
                 <i class="fas fa-trash fa-fw mr-1" aria-hidden="true" />{{ i18n.deleteBucket }}
               </b-dropdown-item>
             </template>
@@ -314,5 +314,11 @@ export default class FileBrowser extends Vue {
 <style scoped>
 .mcr-file-browser .card-header .custom-select {
   max-width: 100%;
+}
+</style>
+
+<style>
+[id^="mcr-fb-"][id$="___BV_modal_backdrop_"] {
+  opacity: 0.5;
 }
 </style>
