@@ -18,11 +18,15 @@
 
 package org.mycore.externalstore.s3;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
+import java.net.URL;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -40,6 +44,39 @@ public class MCRExternalStoreS3ProviderTest {
     @Test
     public void testGetDownloadUrl() {
         assertNotNull(provider.getDownloadUrl("file.txt", Duration.ofHours(1)));
+    }
+
+    @Test
+    public void testGetDownloadUrl_pathStyle() {
+        final URL url = provider.getDownloadUrl("file.txt", Duration.ofHours(1));
+        assertEquals("https", url.getProtocol());
+        assertEquals("endpoint", url.getHost());
+        assertEquals("/bucket/directory/file.txt", url.getPath());
+        assertTrue(url.getQuery().contains("X-Amz-Expires=3600"));
+        assertTrue(url.getQuery().contains("X-Amz-Credential=accesskey%2F"));
+        assertTrue(url.getQuery().contains("%2Ffoo%2Fs3%2Faws4_request"));
+    }
+
+    @Test
+    public void testGetDownloadUrl_virtualHostStyle() {
+        final Map<String, String> settingsMap = MCRExternalStoreS3SettingsTest.getSettingsMap();
+        settingsMap.put(MCRExternalStoreS3Settings.PATH_STYLE_ACCESS, "false");
+        provider.init(settingsMap);
+        final URL url = provider.getDownloadUrl("file.txt", Duration.ofHours(1));
+        assertEquals("bucket.endpoint", url.getHost());
+        assertEquals("/directory/file.txt", url.getPath());
+    }
+
+    @Test
+    public void testGetDownloadUrl_endpointWithProtocol() {
+        final Map<String, String> settingsMap = MCRExternalStoreS3SettingsTest.getSettingsMap();
+        settingsMap.put(MCRExternalStoreS3Settings.ENDPOINT, "http://s3.example.org:9000");
+        provider.init(settingsMap);
+        final URL url = provider.getDownloadUrl("file.txt", Duration.ofHours(1));
+        assertEquals("http", url.getProtocol());
+        assertEquals("s3.example.org", url.getHost());
+        assertEquals(9000, url.getPort());
+        assertEquals("/bucket/directory/file.txt", url.getPath());
     }
 
     @Test
