@@ -18,11 +18,8 @@
 
 <template>
   <div class="mcr-file-table-view">
-    <div
-      v-if="fs.length > filterThreshold"
-      class="mcr-file-table-toolbar d-flex align-items-center justify-content-between px-2 py-2">
-      <small class="text-muted">{{ totalRows }} {{ i18n.entries }}</small>
-      <div class="input-group input-group-sm mcr-file-table-filter">
+    <div v-if="fs.length > filterThreshold" class="py-2">
+      <div class="input-group input-group-sm">
         <div class="input-group-prepend">
           <span class="input-group-text"><i class="fas fa-search" aria-hidden="true" /></span>
         </div>
@@ -87,15 +84,16 @@
 
       </template>
     </b-table>
-    <b-pagination
-      v-if="totalRows > perPage"
-      v-model="currentPage"
-      :per-page="perPage"
-      :total-rows="totalRows"
-      :aria-controls="`${idPrefix}-table`"
-      size="sm"
-      align="center"
-      class="mt-2 mb-0" />
+    <div v-if="totalRows > perPage" class="d-flex justify-content-between align-items-center pt-2">
+      <small class="text-muted">{{ totalRows }} {{ i18n.entries }}</small>
+      <b-pagination
+        v-model="currentPage"
+        :per-page="perPage"
+        :total-rows="totalRows"
+        :aria-controls="`${idPrefix}-table`"
+        size="sm"
+        class="mb-0" />
+    </div>
   </div>
 </template>
 
@@ -241,13 +239,3 @@ export default class FileTableView extends Vue {
   }
 }
 </script>
-
-<style scoped>
-.mcr-file-table-toolbar {
-  border-bottom: 1px solid #dee2e6;
-}
-
-.mcr-file-table-filter {
-  max-width: 16rem;
-}
-</style>
