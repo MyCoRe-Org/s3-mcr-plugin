@@ -21,12 +21,9 @@ package org.mycore.externalstore.rest.dto;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
- * Dto for derivate title.
+ * Dto for a download url.
  *
- * @param text text
- * @param lang lang
- * @param form form
+ * @param url download url
  */
-public record MCRDerivateTitleDto(@JsonProperty("text") String text, @JsonProperty("lang") String lang,
-    @JsonProperty("form") String form) {
+public record MCRDownloadUrlDto(@JsonProperty("url") String url) {
 }

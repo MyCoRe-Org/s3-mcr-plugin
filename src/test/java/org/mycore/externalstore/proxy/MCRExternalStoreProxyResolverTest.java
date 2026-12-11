@@ -1,0 +1,197 @@
+/*
+ * This file is part of ***  M y C o R e  ***
+ * See http://www.mycore.de/ for details.
+ *
+ * MyCoRe is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * MyCoRe is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with MyCoRe.  If not, see <http://www.gnu.org/licenses/>.
+ */
+package org.mycore.externalstore.proxy;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import java.net.URL;
+import java.time.Duration;
+import java.util.Date;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import org.junit.Before;
+import org.junit.Test;
+import org.mycore.common.MCRStoreTestCase;
+import org.mycore.common.config.MCRConfiguration2;
+import org.mycore.datamodel.metadata.MCRMetadataManager;
+import org.mycore.datamodel.metadata.MCRObjectID;
+import org.mycore.externalstore.MCRExternalStoreDownloadProxies;
+import org.mycore.externalstore.MCRExternalStoreService;
+import org.mycore.externalstore.MCRExternalStoreTestUtils;
+import org.mycore.externalstore.index.MCRExternalStoreInfoIndexManager;
+import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
+import org.mycore.externalstore.model.MCRExternalStoreFileInfo.FileFlag;
+import org.mycore.externalstore.rest.MCRExternalStoreTestProvider;
+
+public class MCRExternalStoreProxyResolverTest extends MCRStoreTestCase {
+
+    private static final Duration VALIDITY = Duration.ofMinutes(5);
+
+    private static final String DOWNLOAD_TOKEN = "MCR.ExternalStore.ProxyServlet.DownloadToken";
+
+    private MCRObjectID objectId;
+
+    private MCRObjectID derivateId;
+
+    @Override
+    protected Map<String, String> getTestProperties() {
+        final Map<String, String> testProperties = super.getTestProperties();
+        MCRExternalStoreTestUtils.addTestProperties(testProperties);
+        testProperties.put(DOWNLOAD_TOKEN, "true");
+        return testProperties;
+    }
+
+    @Override
+    @Before
+    public void setUp() throws Exception {
+        super.setUp();
+        MCRExternalStoreTestUtils.initJWTSecret();
+        MCRExternalStoreTestUtils.createStoreTypeCategory();
+        objectId = MCRExternalStoreTestUtils.createObject();
+        derivateId = createStore(MCRExternalStoreDownloadProxies.INTERNAL);
+    }
+
+    @Test
+    public void testResolveDownloadUrl() {
+        assertEquals(MCRExternalStoreTestProvider.DOWNLOAD_URL + "dir/file.txt"
+            + MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY, resolve(derivateId, "dir/file.txt").orElseThrow()
+                .toString());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_archive() {
+        assertTrue(resolve(derivateId, "data.zip").isPresent());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_invalidToken() {
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", null).isEmpty());
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "token=invalid").isEmpty());
+        final String otherPathToken = MCRExternalStoreDownloadToken.create(derivateId, "data.zip", VALIDITY);
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "token=" + otherPathToken)
+            .isEmpty());
+        final String expiredToken = MCRExternalStoreDownloadToken.create(derivateId, "dir/file.txt",
+            Duration.ofMinutes(-1));
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "token=" + expiredToken)
+            .isEmpty());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_tokenOfOtherStore() throws Exception {
+        final MCRObjectID otherId = createStore(MCRExternalStoreDownloadProxies.INTERNAL);
+        final String token = MCRExternalStoreDownloadToken.create(otherId, "dir/file.txt", VALIDITY);
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "token=" + token).isEmpty());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_notDownloadable() {
+        assertTrue(resolve(derivateId, "missing.txt").isEmpty());
+        assertTrue(resolve(derivateId, "dir").isEmpty());
+        assertTrue(resolve(derivateId, "data.zip/entry.txt").isEmpty());
+        assertTrue(resolve(derivateId, "large.bin").isEmpty());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_otherDownloadProxy() throws Exception {
+        final MCRObjectID storeId = createStore(MCRExternalStoreTestUtils.DOWNLOAD_PROXY);
+        assertTrue(resolve(storeId, "dir/file.txt").isEmpty());
+        final MCRObjectID storeWithoutProxyId = createStore(null);
+        assertTrue(resolve(storeWithoutProxyId, "dir/file.txt").isEmpty());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_withoutDownloadToken() {
+        MCRConfiguration2.set(DOWNLOAD_TOKEN, "false");
+        final String query = MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY.substring(1);
+        assertEquals(MCRExternalStoreTestProvider.DOWNLOAD_URL + "dir/file.txt?" + query,
+            MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", query).orElseThrow()
+                .toString());
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", null).isEmpty());
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "other=test")
+            .isEmpty());
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "missing.txt", query).isEmpty());
+        final String token = MCRExternalStoreDownloadToken.create(derivateId, "dir/file.txt", VALIDITY);
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "token=" + token)
+            .isEmpty());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_withoutDownloadTokenAndQuery() throws Exception {
+        MCRConfiguration2.set(DOWNLOAD_TOKEN, "false");
+        final MCRObjectID storeId = MCRExternalStoreService.createStore(objectId, MCRExternalStoreTestUtils.STORE_TYPE,
+            Map.of(MCRExternalStoreTestProvider.BUCKET, MCRExternalStoreTestProvider.UNSIGNED_BUCKET),
+            MCRExternalStoreDownloadProxies.INTERNAL, null);
+        addFiles(storeId);
+        assertEquals(MCRExternalStoreTestProvider.DOWNLOAD_URL + "dir/file.txt",
+            MCRExternalStoreProxyResolver.resolveDownloadUrl(storeId, "dir/file.txt", null).orElseThrow().toString());
+        assertEquals(MCRExternalStoreTestProvider.DOWNLOAD_URL + "dir/file.txt",
+            MCRExternalStoreProxyResolver.resolveDownloadUrl(storeId, "dir/file.txt", "").orElseThrow().toString());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_invalidEncoding() {
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "token=%").isEmpty());
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "%zz=1").isEmpty());
+        MCRConfiguration2.set(DOWNLOAD_TOKEN, "false");
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", "signature=%")
+            .isEmpty());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_queryOfDownloadUrlWithToken() {
+        final String query = MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY.substring(1);
+        assertTrue(MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, "dir/file.txt", query).isEmpty());
+    }
+
+    @Test
+    public void testResolveDownloadUrl_deletedStore() throws Exception {
+        MCRMetadataManager.deleteMCRDerivate(derivateId);
+        assertTrue(resolve(derivateId, "dir/file.txt").isEmpty());
+    }
+
+    private static Optional<URL> resolve(MCRObjectID storeId, String path) {
+        return MCRExternalStoreProxyResolver.resolveDownloadUrl(storeId, path,
+            "token=" + MCRExternalStoreDownloadToken.create(storeId, path, VALIDITY));
+    }
+
+    private MCRObjectID createStore(String downloadProxy) throws Exception {
+        final MCRObjectID storeId = MCRExternalStoreTestUtils.createStore(objectId, downloadProxy);
+        addFiles(storeId);
+        return storeId;
+    }
+
+    private static void addFiles(MCRObjectID storeId) {
+        final MCRExternalStoreFileInfo directory = new MCRExternalStoreFileInfo.Builder("dir", "").directory(true)
+            .lastModified(new Date()).build();
+        final MCRExternalStoreFileInfo file = new MCRExternalStoreFileInfo.Builder("file.txt", "dir").size(10L)
+            .checksum("checksum").lastModified(new Date()).build();
+        final MCRExternalStoreFileInfo archive = new MCRExternalStoreFileInfo.Builder("data.zip", "").size(10L)
+            .checksum("checksum").lastModified(new Date()).flags(EnumSet.of(FileFlag.ARCHIVE)).build();
+        final MCRExternalStoreFileInfo entry = new MCRExternalStoreFileInfo.Builder("entry.txt", "data.zip")
+            .size(10L).lastModified(new Date()).flags(EnumSet.of(FileFlag.ARCHIVE_ENTRY)).build();
+        final MCRExternalStoreFileInfo large = new MCRExternalStoreFileInfo.Builder("large.bin", "").size(2000000L)
+            .checksum("checksum").lastModified(new Date()).build();
+        MCRExternalStoreInfoIndexManager.getInfoIndex().addFileInfos(storeId,
+            List.of(directory, file, archive, entry, large));
+    }
+
+}

@@ -31,32 +31,37 @@ export type FileInfo = {
   name: string,
   parentPath: string,
   size?: number,
-  lastModified?: Date,
+  lastModified?: string,
   checksum?: string,
   isDirectory: boolean,
   capabilities: FileCapability[],
   flags: FileFlag[],
 };
 
-export type DerivateTitle = {
-  text: string;
-  lang: string;
-  form: string;
-};
-
-export type DerivateInfo = {
-  id: string;
-  view: boolean;
-  write: boolean;
-  delete: boolean;
-  titles: DerivateTitle[];
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  metadata: Record<string, any>
+// eslint-disable-next-line no-shadow
+export enum IndexStatus {
+  PENDING = 'PENDING',
+  READY = 'READY',
+  FAILED = 'FAILED',
 }
 
-export type DerivateInformations = {
-  derivates: DerivateInfo[];
-  create: boolean;
+export type StoreInfo = {
+  type: string;
+  indexStatus: IndexStatus;
+  downloadProxy: string | null;
+};
+
+export type StoreDerivate = {
+  id: string;
+  title: string;
+  canEdit: boolean;
+  canManage: boolean;
+  canDelete: boolean;
+  guestReadable?: boolean;
+};
+
+export type DownloadProxy = {
+  id: string;
 };
 
 export type TokenResponse = {
@@ -74,14 +79,41 @@ export type Token = {
 }
 
 export type S3BucketSettings = {
+  protocol: string;
   endpoint: string;
-  pathStyleAccess: boolean;
-  signingRegion?: string;
+  bucket: string;
   accessKey: string;
   secretKey: string;
-  protocol: string;
-  bucket: string;
+  signingRegion?: string;
+  pathStyleAccess: boolean;
   directory?: string;
-  useDownloadProxy: boolean;
-  customDownloadProxyUrl?: string;
-}
+};
+
+export const newS3BucketSettings = (settings?: Partial<S3BucketSettings>): S3BucketSettings => ({
+  protocol: settings?.protocol ?? 'https',
+  endpoint: settings?.endpoint ?? '',
+  bucket: settings?.bucket ?? '',
+  accessKey: settings?.accessKey ?? '',
+  secretKey: '',
+  signingRegion: settings?.signingRegion ?? '',
+  pathStyleAccess: settings?.pathStyleAccess ?? true,
+  directory: settings?.directory ?? '',
+});
+
+export const toSettingsRequest = (settings: S3BucketSettings): Record<string, unknown> => {
+  const request: Record<string, unknown> = {
+    protocol: settings.protocol,
+    endpoint: settings.endpoint.trim(),
+    bucket: settings.bucket.trim(),
+    accessKey: settings.accessKey.trim(),
+    secretKey: settings.secretKey,
+    pathStyleAccess: settings.pathStyleAccess,
+  };
+  if (settings.signingRegion && settings.signingRegion.trim() !== '') {
+    request.signingRegion = settings.signingRegion.trim();
+  }
+  if (settings.directory && settings.directory.trim() !== '') {
+    request.directory = settings.directory.trim();
+  }
+  return request;
+};

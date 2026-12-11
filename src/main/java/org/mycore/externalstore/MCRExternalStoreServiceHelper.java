@@ -27,16 +27,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import org.mycore.access.MCRAccessException;
-import org.mycore.access.MCRAccessManager;
-import org.mycore.access.MCRRuleAccessInterface;
-import org.mycore.common.MCRPersistenceException;
 import org.mycore.common.config.MCRConfiguration2;
 import org.mycore.datamodel.metadata.MCRDerivate;
 import org.mycore.datamodel.metadata.MCRMetaClassification;
 import org.mycore.datamodel.metadata.MCRMetaIFS;
 import org.mycore.datamodel.metadata.MCRMetaLinkID;
-import org.mycore.datamodel.metadata.MCRMetadataManager;
+import org.mycore.datamodel.metadata.MCRObjectDerivate;
 import org.mycore.datamodel.metadata.MCRObjectID;
 import org.mycore.datamodel.niofs.MCRPath;
 import org.mycore.externalstore.archive.MCRExternalStoreArchiveResolver;
@@ -62,32 +58,25 @@ public class MCRExternalStoreServiceHelper {
     private static final ObjectMapper MAPPER = createMapper();
 
     /**
-     * Creates and returns an {@link MCRDerivate} with given classifications for {@link MCRObjectID}.
+     * Creates a new derivate of an object with a classification. The derivate is not saved.
      *
-     * @param objectID object id
-     * @param classifications list of classification elements
+     * @param objectId object id
+     * @param classification classification
      * @return derivate
-     * @throws MCRPersistenceException if a persistence error occurs
-     * @throws MCRAccessException if an access error occurs
      */
-    protected static MCRDerivate createDerivate(MCRObjectID objectID, List<MCRMetaClassification> classifications)
-        throws MCRPersistenceException, MCRAccessException {
-        MCRDerivate derivate = new MCRDerivate();
-        derivate
-            .setId(MCRMetadataManager.getMCRObjectIDGenerator().getNextFreeId(objectID.getProjectId() + "_derivate"));
-        derivate.getDerivate().getClassifications().addAll(classifications);
-
+    protected static MCRDerivate createDerivate(MCRObjectID objectId, MCRMetaClassification classification) {
+        final MCRDerivate derivate = new MCRDerivate();
+        derivate.setId(MCRObjectID.getInstance(MCRObjectID.formatID(objectId.getProjectId() + "_derivate", 0)));
+        derivate.getDerivate().getClassifications().add(classification);
         final String schema = MCRConfiguration2.getString("MCR.Metadata.Config.derivate")
             .orElse("datamodel-derivate.xml").replaceAll(".xml", ".xsd");
         derivate.setSchema(schema);
-
         final MCRMetaLinkID linkId = new MCRMetaLinkID();
-        linkId.setSubTag("linkmeta");
-        linkId.setReference(objectID, null, null);
+        linkId.setSubTag(MCRObjectDerivate.ELEMENT_LINKMETA);
+        linkId.setReference(objectId, null, null);
         derivate.getDerivate().setLinkMeta(linkId);
-
         final MCRMetaIFS ifs = new MCRMetaIFS();
-        ifs.setSubTag("internal");
+        ifs.setSubTag(MCRObjectDerivate.ELEMENT_INTERNAL);
         ifs.setSourcePath(null);
         derivate.getDerivate().setInternals(ifs);
         return derivate;
@@ -131,21 +120,6 @@ public class MCRExternalStoreServiceHelper {
         return new MCRExternalStoreFileInfo.Builder(fileInfo.name(), parentPath).directory(fileInfo.isDirectory())
             .lastModified(fileInfo.lastModified()).flags(fileInfo.flags()).size(fileInfo.size())
             .checksum(fileInfo.checksum()).build();
-    }
-
-    /**
-     * Sets default permissions to a derivate.
-     *
-     * @param derivateId derivate id
-     */
-    protected static void setDefaultPermissions(MCRObjectID derivateId) {
-        if (MCRConfiguration2.getBoolean("MCR.Access.AddDerivateDefaultRule").orElse(true)) {
-            final MCRRuleAccessInterface aclImpl = MCRAccessManager.getAccessImpl();
-            aclImpl.getAccessPermissionsFromConfiguration().forEach(permission -> {
-                MCRAccessManager.addRule(derivateId, permission, MCRAccessManager.getTrueRule(),
-                    "default derivate rule");
-            });
-        }
     }
 
     /**

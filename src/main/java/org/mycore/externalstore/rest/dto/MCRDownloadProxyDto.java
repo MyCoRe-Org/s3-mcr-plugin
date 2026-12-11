@@ -15,26 +15,14 @@
  * You should have received a copy of the GNU General Public License
  * along with MyCoRe.  If not, see <http://www.gnu.org/licenses/>.
  */
+package org.mycore.externalstore.rest.dto;
 
-package org.mycore.externalstore.exception;
-
-import java.io.Serial;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
- * Indicates that no access to a store is possible.
+ * Dto for the download proxy of a store.
+ *
+ * @param id id of the download proxy or null if downloads are not proxied
  */
-public class MCRExternalStoreNoAccessException extends MCRExternalStoreException {
-
-    @Serial
-    private static final long serialVersionUID = 1L;
-
-    /**
-     * Constructs an exception with message.
-     *
-     * @param message the message
-     */
-    public MCRExternalStoreNoAccessException(String message, Throwable cause) {
-        super(message, cause);
-    }
-
+public record MCRDownloadProxyDto(@JsonProperty("id") String id) {
 }

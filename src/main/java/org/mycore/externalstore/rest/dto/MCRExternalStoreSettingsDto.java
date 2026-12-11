@@ -18,22 +18,20 @@
 
 package org.mycore.externalstore.rest.dto;
 
-import java.util.List;
 import java.util.Map;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
-
 /**
- * Dto for derivate info.
- *
- * @param id derivate id
- * @param titles list over derivate title elements
- * @param metadata map over metadata elements
- * @param view user can view store
- * @param delete user can delete store
- * @param write user can update store
+ * Dto for the settings of a store, which is read and written by the REST API.
+ * <p>
+ * Implementations list the settings explicitly. Secrets like credentials can be written, but are never read, e.g. by
+ * {@link com.fasterxml.jackson.annotation.JsonProperty.Access#WRITE_ONLY}.
  */
-public record MCRDerivateInfoDto(@JsonProperty("id") String id,
-    @JsonProperty("titles") List<MCRDerivateTitleDto> titles, @JsonProperty("metadata") Map<String, String> metadata,
-    @JsonProperty("view") boolean view, @JsonProperty("delete") boolean delete, @JsonProperty("write") boolean write) {
+public interface MCRExternalStoreSettingsDto {
+
+    /**
+     * Returns the settings for the store provider, including secrets.
+     *
+     * @return settings for the store provider
+     */
+    Map<String, String> toSettings();
 }

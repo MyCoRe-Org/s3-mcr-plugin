@@ -23,6 +23,7 @@ import java.io.InputStream;
 import java.nio.channels.SeekableByteChannel;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
 
@@ -31,9 +32,32 @@ import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
  */
 public class MCRExternalStore {
 
-    private static final String USE_DOWNLOAD_PROXY = "useDownloadProxy";
+    /**
+     * Store type settings key, the value is the type of the store provider. Stores, which were created before the
+     * type was part of the settings, have the type in the category of their derivate type.
+     */
+    public static final String TYPE = "type";
 
-    private static final String CUSTOM_DOWNLOAD_PROXY_URL = "customDownloadProxyUrl";
+    /**
+     * Download proxy settings key, the value is the id of a download proxy of
+     * {@link MCRExternalStoreDownloadProxies}.
+     */
+    public static final String DOWNLOAD_PROXY = "downloadProxy";
+
+    /**
+     * Use download proxy settings key of stores, which were created before the download proxies were configured by
+     * the application.
+     */
+    public static final String USE_DOWNLOAD_PROXY = "useDownloadProxy";
+
+    /**
+     * Custom download proxy url settings key of stores, which were created before the download proxies were
+     * configured by the application.
+     */
+    public static final String CUSTOM_DOWNLOAD_PROXY_URL = "customDownloadProxyUrl";
+
+    private static final Set<String> DOWNLOAD_PROXY_SETTINGS
+        = Set.of(DOWNLOAD_PROXY, USE_DOWNLOAD_PROXY, CUSTOM_DOWNLOAD_PROXY_URL);
 
     private final String storeType;
 
@@ -50,6 +74,15 @@ public class MCRExternalStore {
     public MCRExternalStore(String storeType, Map<String, String> storeSettings) {
         this.storeType = storeType;
         this.storeSettings = storeSettings;
+    }
+
+    /**
+     * Returns the store type.
+     *
+     * @return store type
+     */
+    public String getStoreType() {
+        return storeType;
     }
 
     /**
@@ -124,18 +157,54 @@ public class MCRExternalStore {
     }
 
     /**
-     * Returns if direct downloads should use proxy.
+     * Returns the id of the download proxy of the store.
+     * <p>
+     * A store which was created before the download proxies were configured by the application uses
+     * {@link MCRExternalStoreDownloadProxies#INTERNAL} or, with an individual url,
+     * {@link MCRExternalStoreDownloadProxies#CUSTOM}.
      *
-     * @return true if should use proxy
+     * @return id of the download proxy or null if downloads are not proxied
      */
-    public String getCustomDownloadProxyUrl() {
-        return storeSettings.containsKey(CUSTOM_DOWNLOAD_PROXY_URL) ? storeSettings.get(CUSTOM_DOWNLOAD_PROXY_URL)
-            : null;
+    public String getDownloadProxy() {
+        if (storeSettings.containsKey(DOWNLOAD_PROXY)) {
+            return storeSettings.get(DOWNLOAD_PROXY);
+        }
+        if (!Boolean.parseBoolean(storeSettings.get(USE_DOWNLOAD_PROXY))) {
+            return null;
+        }
+        final String customUrl = getCustomDownloadProxyUrl();
+        return customUrl == null || customUrl.isBlank() ? MCRExternalStoreDownloadProxies.INTERNAL
+            : MCRExternalStoreDownloadProxies.CUSTOM;
     }
 
-    public boolean useDownloadProxy() {
-        return storeSettings.containsKey(USE_DOWNLOAD_PROXY)
-            ? Boolean.parseBoolean(storeSettings.get(USE_DOWNLOAD_PROXY)) : false;
+    /**
+     * Returns the individual download proxy url of a store, which was created before the download proxies were
+     * configured by the application.
+     *
+     * @return individual download proxy url or null
+     */
+    public String getCustomDownloadProxyUrl() {
+        return storeSettings.get(CUSTOM_DOWNLOAD_PROXY_URL);
+    }
+
+    /**
+     * Checks if a settings key belongs to the download proxy, which is not part of the connection to the store.
+     *
+     * @param key settings key
+     * @return true if the key belongs to the download proxy
+     */
+    public static boolean isDownloadProxySetting(String key) {
+        return DOWNLOAD_PROXY_SETTINGS.contains(key);
+    }
+
+    /**
+     * Checks if a settings key is managed by the application and is not part of the connection to the store.
+     *
+     * @param key settings key
+     * @return true if the key is managed by the application
+     */
+    public static boolean isInternalSetting(String key) {
+        return TYPE.equals(key) || isDownloadProxySetting(key);
     }
 
     private void ensureFileIsNoDirectory(String path) throws IOException {

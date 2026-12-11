@@ -15,19 +15,25 @@
  * You should have received a copy of the GNU General Public License
  * along with MyCoRe.  If not, see <http://www.gnu.org/licenses/>.
  */
-
-package org.mycore.externalstore.rest.dto;
-
-import java.util.List;
-
-import com.fasterxml.jackson.annotation.JsonProperty;
+package org.mycore.externalstore.model;
 
 /**
- * Dto for derivate infos.
- *
- * @param derivates list over derivate info elements
- * @param create user can create external store
+ * Status of the file infos and the index of a store, which are created by a job.
  */
-public record MCRDerivateInfosDto(@JsonProperty("derivates") List<MCRDerivateInfoDto> derivates,
-    @JsonProperty("create") boolean create) {
+public enum MCRExternalStoreIndexStatus {
+
+    /**
+     * The file infos are being created, the file listing may be empty or outdated.
+     */
+    PENDING,
+
+    /**
+     * The file infos are created.
+     */
+    READY,
+
+    /**
+     * The file infos could not be created.
+     */
+    FAILED
 }

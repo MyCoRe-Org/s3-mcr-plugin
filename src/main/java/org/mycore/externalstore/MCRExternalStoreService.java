@@ -20,34 +20,45 @@ package org.mycore.externalstore;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
+import java.util.Objects;
+import java.util.Optional;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.mycore.access.MCRAccessException;
+import org.mycore.access.MCRAccessManager;
 import org.mycore.common.MCRCache;
 import org.mycore.common.MCRException;
-import org.mycore.common.MCRPersistenceException;
+import org.mycore.common.MCRSession;
+import org.mycore.common.MCRSessionMgr;
+import org.mycore.common.MCRSystemUserInformation;
+import org.mycore.common.MCRUserInformation;
 import org.mycore.common.config.MCRConfiguration2;
 import org.mycore.crypt.MCRCipher;
 import org.mycore.crypt.MCRCipherManager;
 import org.mycore.crypt.MCRCryptKeyFileNotFoundException;
 import org.mycore.crypt.MCRCryptKeyNoPermissionException;
-import org.mycore.datamodel.classifications2.MCRCategoryID;
 import org.mycore.datamodel.metadata.MCRDerivate;
 import org.mycore.datamodel.metadata.MCRMetaClassification;
+import org.mycore.datamodel.metadata.MCRMetaLangText;
 import org.mycore.datamodel.metadata.MCRMetadataManager;
 import org.mycore.datamodel.metadata.MCRObjectID;
 import org.mycore.datamodel.niofs.MCRPath;
 import org.mycore.externalstore.archive.MCRExternalStoreArchiveResolverFactory;
 import org.mycore.externalstore.exception.MCRExternalStoreException;
+import org.mycore.externalstore.exception.MCRExternalStoreIntegrityViolationException;
 import org.mycore.externalstore.exception.MCRExternalStoreNotExistsException;
+import org.mycore.externalstore.exception.MCRExternalStorePermissionException;
+import org.mycore.externalstore.exception.MCRExternalStoreUnavailableException;
 import org.mycore.externalstore.model.MCRExternalStoreArchiveInfo;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
+import org.mycore.externalstore.model.MCRExternalStoreIndexStatus;
 import org.mycore.externalstore.model.MCRExternalStoreSettingsWrapper;
 import org.mycore.services.queuedjob.MCRJob;
 import org.mycore.services.queuedjob.MCRJobQueue;
@@ -83,9 +94,15 @@ public final class MCRExternalStoreService {
     public static final String CLASSIFICATION_ID = "derivate_types";
 
     /**
-     * External store classification id prefix.
+     * Derivate type category id of a store.
      */
-    public static final String CLASSIFICATION_CATEGORY_ID_PREFIX = "external_store_";
+    public static final String CLASSIFICATION_CATEGORY_ID = "external_store";
+
+    /**
+     * Prefix of the derivate type category ids of stores, which were created before the store type was part of the
+     * settings, e.g. {@code external_store_s3}.
+     */
+    public static final String LEGACY_CLASSIFICATION_CATEGORY_ID_PREFIX = "external_store_";
 
     private static final MCRCache<String, MCRExternalStore> STORE_CACHE = new MCRCache<>(100, "MCRExternalStore cache");
 
@@ -107,44 +124,132 @@ public final class MCRExternalStoreService {
     }
 
     /**
-     * Creates and saves info over an {@link MCRExternalStore} to an object.
+     * Creates a store: the settings are tested, a derivate of the object with the derivate type
+     * {@link #CLASSIFICATION_CATEGORY_ID} is created, the settings are saved and a job creates the file infos.
+     * <p>
+     * Nothing is created if the settings are invalid or the store is not available with them. The derivate is deleted
+     * again as {@link MCRSystemUserInformation#JANITOR} if the settings cannot be saved or the job cannot be added, so
+     * the user does not need the permission to delete it.
      *
      * @param objectId object id
      * @param storeType store type
-     * @param storeProviderSettings map over provider store setting elements
-     * @throws MCRExternalStoreException if an error while creating store info occurs
+     * @param storeProviderSettings map over provider store setting elements, without type and download proxy
+     * @param downloadProxy id of a download proxy of {@link MCRExternalStoreDownloadProxies} or null
+     * @param title title of the derivate or null
+     * @return derivate id of the store
+     * @throws IllegalArgumentException if the settings are invalid or the download proxy is not available
+     * @throws MCRExternalStoreUnavailableException if the store is not available with the settings
+     * @throws MCRExternalStorePermissionException if the current user is not permitted to create the derivate
+     * @throws MCRExternalStoreException if an error occurs while creating the store
      */
-    public static void createStore(MCRObjectID objectId, String storeType, Map<String, String> storeProviderSettings) {
+    public static MCRObjectID createStore(MCRObjectID objectId, String storeType,
+        Map<String, String> storeProviderSettings, String downloadProxy, String title) {
+        ensureNoInternalSettings(storeProviderSettings);
+        ensureDownloadProxyAvailable(downloadProxy);
+        final MCRDerivate derivate = newStoreDerivate(objectId, title);
+        ensureCreatePermission(objectId, derivate.getId());
         testStoreProviderSettings(storeType, storeProviderSettings);
-        MCRObjectID derivateId;
+        final MCRObjectID derivateId = createStoreDerivate(derivate);
+        final Map<String, String> settings = withDownloadProxy(storeProviderSettings, downloadProxy);
+        settings.put(MCRExternalStore.TYPE, storeType);
         try {
-            derivateId = createStoreDerivate(objectId, storeType);
-        } catch (MCRAccessException | MCRException e) {
+            saveSettings(derivateId, settings);
+            enqueueCreateStoreJob(derivateId);
+        } catch (RuntimeException e) {
+            deleteStoreDerivate(derivateId);
+            throw e;
+        }
+        return derivateId;
+    }
+
+    /**
+     * Checks if a derivate is a store: its derivate type is the one of a store and it has settings.
+     *
+     * @param derivateId derivate id
+     * @return true if the derivate is a store
+     */
+    public static boolean isStore(MCRObjectID derivateId) {
+        return MCRMetadataManager.exists(derivateId)
+            && MCRMetadataManager.retrieveMCRDerivate(derivateId).getDerivate().getClassifications().stream()
+                .anyMatch(MCRExternalStoreServiceUtils::checkExternalStoreClassification)
+            && Files.exists(getSettingsPath(derivateId));
+    }
+
+    private static MCRDerivate newStoreDerivate(MCRObjectID objectId, String title) {
+        final MCRDerivate derivate = MCRExternalStoreServiceHelper.createDerivate(objectId,
+            new MCRMetaClassification("classification", 0, null, CLASSIFICATION_ID, CLASSIFICATION_CATEGORY_ID));
+        if (title != null && !title.isBlank()) {
+            derivate.getDerivate().getTitles().add(new MCRMetaLangText("title", null, null, 0, null, title));
+        }
+        return derivate;
+    }
+
+    private static void ensureCreatePermission(MCRObjectID objectId, MCRObjectID derivateId) {
+        try {
+            MCRMetadataManager.checkCreatePrivilege(derivateId);
+        } catch (MCRAccessException e) {
+            throw new MCRExternalStorePermissionException("No permission to create store", e);
+        }
+        if (!MCRAccessManager.checkPermission(objectId, MCRAccessManager.PERMISSION_WRITE)) {
+            throw new MCRExternalStorePermissionException("No permission to create store");
+        }
+    }
+
+    private static MCRObjectID createStoreDerivate(MCRDerivate derivate) {
+        try {
+            MCRMetadataManager.create(derivate);
+        } catch (MCRAccessException e) {
+            throw new MCRExternalStorePermissionException("No permission to create store", e);
+        } catch (MCRException e) {
             throw new MCRExternalStoreException("Error while creating store", e);
         }
+        return derivate.getId();
+    }
+
+    private static void deleteStoreDerivate(MCRObjectID derivateId) {
+        final MCRSession session = MCRSessionMgr.getCurrentSession();
+        final MCRUserInformation userInformation = session.getUserInformation();
+        session.setUserInformation(MCRSystemUserInformation.GUEST);
+        session.setUserInformation(MCRSystemUserInformation.JANITOR);
         try {
-            saveStoreProviderSettings(derivateId, storeProviderSettings);
-        } catch (IOException e) {
-            throw new MCRExternalStoreException("Error while saving store provider settings", e);
+            MCRMetadataManager.deleteMCRDerivate(derivateId);
+        } catch (MCRAccessException | MCRException e) {
+            LOGGER.error("Cannot delete derivate {} of failed store", derivateId, e);
+        } finally {
+            session.setUserInformation(MCRSystemUserInformation.GUEST);
+            session.setUserInformation(userInformation);
         }
-        enqueueCreateStoreJob(derivateId);
+        evictStore(derivateId);
+    }
+
+    private static MCRPath getSettingsPath(MCRObjectID derivateId) {
+        return MCRPath.getPath(derivateId.toString(), STORE_PROVIDER_SETTINGS_FILENAME);
+    }
+
+    private static void ensureNoInternalSettings(Map<String, String> storeProviderSettings) {
+        storeProviderSettings.keySet().stream().filter(MCRExternalStore::isInternalSetting).findAny()
+            .ifPresent(key -> {
+                throw new IllegalArgumentException("Setting is managed by the application: " + key);
+            });
+    }
+
+    private static void ensureDownloadProxyAvailable(String downloadProxy) {
+        if (downloadProxy != null && !MCRExternalStoreDownloadProxies.isAvailable(downloadProxy)) {
+            throw new IllegalArgumentException("Download proxy is not available: " + downloadProxy);
+        }
+    }
+
+    private static Map<String, String> withDownloadProxy(Map<String, String> storeProviderSettings,
+        String downloadProxy) {
+        final Map<String, String> settings = new HashMap<>(storeProviderSettings);
+        if (downloadProxy != null) {
+            settings.put(MCRExternalStore.DOWNLOAD_PROXY, downloadProxy);
+        }
+        return settings;
     }
 
     private static void testStoreProviderSettings(String storeType, Map<String, String> storeProviderSettings) {
         MCRExternalStoreProviderFactory.createStoreProvider(storeType, storeProviderSettings).ensureReadAccess();
-    }
-
-    private static MCRObjectID createStoreDerivate(MCRObjectID objectId, String storeType)
-        throws MCRPersistenceException, MCRAccessException, MCRException {
-        final MCRDerivate derivate = MCRExternalStoreServiceHelper.createDerivate(objectId,
-            Stream
-                .of(new MCRMetaClassification("classification", 0, null,
-                    new MCRCategoryID(CLASSIFICATION_ID, CLASSIFICATION_CATEGORY_ID_PREFIX + storeType)))
-                .collect(Collectors.toList()));
-        MCRMetadataManager.create(derivate);
-        MCRExternalStoreServiceHelper.setDefaultPermissions(derivate.getId());
-        MCRMetadataManager.update(derivate);
-        return derivate.getId();
     }
 
     /**
@@ -164,8 +269,68 @@ public final class MCRExternalStoreService {
         } catch (MCRCryptKeyFileNotFoundException | MCRCryptKeyNoPermissionException | IllegalArgumentException e) {
             throw new IOException("Error while processing settings", e);
         }
-        final MCRPath path = MCRPath.getPath(derivateId.toString(), STORE_PROVIDER_SETTINGS_FILENAME);
-        MCRExternalStoreServiceHelper.saveSettingsWrapper(path, wrapper);
+        MCRExternalStoreServiceHelper.saveSettingsWrapper(getSettingsPath(derivateId), wrapper);
+        evictStore(derivateId);
+    }
+
+    /**
+     * Replaces the settings of a store. The file infos, the type and the download proxy are kept.
+     *
+     * @param derivateId derivate id
+     * @param storeProviderSettings map over provider store setting elements, without type and download proxy
+     * @throws IllegalArgumentException if the settings are invalid
+     * @throws MCRExternalStoreUnavailableException if the store is not available with the settings
+     * @throws MCRExternalStoreException if an error occurs while saving the settings
+     */
+    public static void updateStoreSettings(MCRObjectID derivateId, Map<String, String> storeProviderSettings) {
+        ensureNoInternalSettings(storeProviderSettings);
+        final MCRExternalStore store = getInstance().getStore(derivateId);
+        testStoreProviderSettings(store.getStoreType(), storeProviderSettings);
+        final Map<String, String> settings = new HashMap<>(storeProviderSettings);
+        store.getStoreSettings().entrySet().stream()
+            .filter(e -> MCRExternalStore.isDownloadProxySetting(e.getKey()))
+            .forEach(e -> settings.put(e.getKey(), e.getValue()));
+        settings.put(MCRExternalStore.TYPE, store.getStoreType());
+        saveSettings(derivateId, settings);
+    }
+
+    /**
+     * Sets the download proxy of a store. An individual download proxy url of the store is removed.
+     *
+     * @param derivateId derivate id
+     * @param downloadProxy id of a download proxy of {@link MCRExternalStoreDownloadProxies} or null
+     * @throws IllegalArgumentException if the download proxy is not available
+     * @throws MCRExternalStoreException if an error occurs while saving the settings
+     */
+    public static void updateDownloadProxy(MCRObjectID derivateId, String downloadProxy) {
+        ensureDownloadProxyAvailable(downloadProxy);
+        final Map<String, String> settings = new HashMap<>(getInstance().getStore(derivateId).getStoreSettings());
+        settings.keySet().removeIf(MCRExternalStore::isDownloadProxySetting);
+        saveSettings(derivateId, withDownloadProxy(settings, downloadProxy));
+    }
+
+    private static void saveSettings(MCRObjectID derivateId, Map<String, String> settings) {
+        try {
+            saveStoreProviderSettings(derivateId, settings);
+        } catch (IOException e) {
+            throw new MCRExternalStoreException("Error while saving store provider settings", e);
+        }
+    }
+
+    /**
+     * Returns the status of the file infos of a store.
+     * <p>
+     * The status is derived from the jobs which create the file infos. A store without jobs, e.g. because finished jobs
+     * were cleaned up, is ready.
+     *
+     * @param derivateId derivate id
+     * @return status
+     */
+    public static MCRExternalStoreIndexStatus getIndexStatus(MCRObjectID derivateId) {
+        final List<MCRJob> jobs = MCRJobQueueManager.getInstance().getJobDAO().getJobs(
+            MCRExternalStoreCreateInfoJobAction.class, MCRExternalStoreCreateInfoJobAction.getParameters(derivateId),
+            null, null, null);
+        return MCRExternalStoreCreateInfoJobAction.getIndexStatus(jobs);
     }
 
     private static void enqueueCreateStoreJob(MCRObjectID derivateId) {
@@ -183,7 +348,7 @@ public final class MCRExternalStoreService {
         final MCRExternalStoreProvider storeProvider = loadStoreProvider(derivateId);
         final List<MCRExternalStoreFileInfo> fileInfos = storeProvider.listFileInfosRecursive("");
         saveFileInfos(derivateId, fileInfos);
-        final int maxFileSize = getResolveArchiveMaxFileSize();
+        final long maxFileSize = getResolveArchiveMaxFileSize();
         if (maxFileSize > 0) {
             final List<MCRExternalStoreArchiveInfo> archives = new ArrayList<>();
             fileInfos.stream().filter(f -> !f.isDirectory()).filter(f -> f.size() <= maxFileSize)
@@ -201,13 +366,11 @@ public final class MCRExternalStoreService {
     }
 
     private static MCRExternalStoreProvider loadStoreProvider(MCRObjectID derivateId) {
-        final String storeType = MCRExternalStoreServiceUtils.getStoreType(derivateId);
-        final Map<String, String> storeProviderSettings = loadStoreProviderSettings(derivateId);
-        return MCRExternalStoreProviderFactory.createStoreProvider(storeType, storeProviderSettings);
+        return loadStore(derivateId).getStoreProvider();
     }
 
-    private static int getResolveArchiveMaxFileSize() {
-        return MCRConfiguration2.getInt(PROPERTY_PEFIX + "ResolveArchives.MaxFileSize").orElseThrow();
+    private static long getResolveArchiveMaxFileSize() {
+        return MCRConfiguration2.getLong(PROPERTY_PEFIX + "ResolveArchives.MaxFileSize").orElseThrow();
     }
 
     /**
@@ -259,12 +422,14 @@ public final class MCRExternalStoreService {
         }
     }
 
-    private MCRExternalStore loadStore(MCRObjectID derivateId) {
-        if (!MCRMetadataManager.exists(derivateId)) {
+    private static MCRExternalStore loadStore(MCRObjectID derivateId) {
+        if (!isStore(derivateId)) {
             throw new MCRExternalStoreNotExistsException("Store does not exist");
         }
-        final String storeType = MCRExternalStoreServiceUtils.getStoreType(derivateId);
         final Map<String, String> storeProviderSettings = loadStoreProviderSettings(derivateId);
+        final String storeType = Optional.ofNullable(storeProviderSettings.get(MCRExternalStore.TYPE))
+            .orElseGet(() -> MCRExternalStoreServiceUtils
+                .getLegacyStoreType(MCRMetadataManager.retrieveMCRDerivate(derivateId)));
         return new MCRExternalStore(storeType, storeProviderSettings);
     }
 
@@ -304,17 +469,37 @@ public final class MCRExternalStoreService {
     }
 
     /**
-     * Deletes store/derivate.
+     * Ensures that a file of a store still matches its indexed file info.
+     *
+     * @param derivateId derivate id of the store
+     * @param fileInfo indexed file info
+     * @throws MCRExternalStoreIntegrityViolationException if the file is missing in the store or its checksum differs
+     * @throws MCRExternalStoreUnavailableException if the store is not available
+     */
+    public void ensureFileIntegrity(MCRObjectID derivateId, MCRExternalStoreFileInfo fileInfo) {
+        final String path = fileInfo.getAbsolutePath();
+        final MCRExternalStoreFileInfo storeFileInfo;
+        try {
+            storeFileInfo = getStore(derivateId).getFileInfo(path);
+        } catch (NoSuchFileException e) {
+            throw new MCRExternalStoreIntegrityViolationException("File does not exist in store: " + path, e);
+        } catch (IOException e) {
+            throw new MCRExternalStoreUnavailableException("Error while reading file info: " + path, e);
+        }
+        if (!Objects.equals(fileInfo.checksum(), storeFileInfo.checksum())) {
+            throw new MCRExternalStoreIntegrityViolationException("Checksum does not match: " + path);
+        }
+    }
+
+    /**
+     * Removes a store from the cache, so it is loaded again with current settings on next access.
      *
      * @param derivateId derivate id
      */
-    public void deleteStore(MCRObjectID derivateId) {
-        try {
-            MCRMetadataManager.deleteMCRDerivate(derivateId);
-        } catch (MCRAccessException e) {
-            throw new MCRExternalStoreException("Error while deleting store", e);
+    static void evictStore(MCRObjectID derivateId) {
+        synchronized (STORE_CACHE_LOCK) {
+            STORE_CACHE.remove(derivateId.toString());
         }
-        STORE_CACHE.remove(derivateId.toString());
     }
 
     private static final class InstanceHolder {

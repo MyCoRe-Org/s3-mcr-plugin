@@ -15,6 +15,11 @@ yarn serve
 yarn build
 ```
 
+### Runs unit tests
+```
+yarn test
+```
+
 ### Lints and fixes files
 ```
 yarn lint

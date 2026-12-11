@@ -20,64 +20,129 @@ package org.mycore.externalstore.s3;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.MalformedURLException;
 import java.net.URI;
-import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.channels.SeekableByteChannel;
+import java.nio.file.NoSuchFileException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.mycore.common.config.MCRConfiguration2;
+import org.mycore.externalstore.MCRExternalStoreConstants;
 import org.mycore.externalstore.MCRExternalStoreProvider;
-import org.mycore.externalstore.exception.MCRExternalStoreNoAccessException;
+import org.mycore.externalstore.exception.MCRExternalStoreUnavailableException;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
 import org.mycore.externalstore.util.MCRExternalStoreUtils;
 
-import com.amazonaws.AmazonServiceException;
-import com.amazonaws.ClientConfiguration;
-import com.amazonaws.HttpMethod;
-import com.amazonaws.Protocol;
-import com.amazonaws.auth.AWSCredentials;
-import com.amazonaws.auth.AWSStaticCredentialsProvider;
-import com.amazonaws.auth.BasicAWSCredentials;
-import com.amazonaws.client.builder.AwsClientBuilder;
-import com.amazonaws.services.s3.AmazonS3;
-import com.amazonaws.services.s3.AmazonS3ClientBuilder;
-import com.amazonaws.services.s3.model.GeneratePresignedUrlRequest;
-import com.amazonaws.services.s3.model.HeadBucketRequest;
-import com.amazonaws.services.s3.model.ListObjectsV2Request;
-import com.amazonaws.services.s3.model.ListObjectsV2Result;
-import com.amazonaws.services.s3.model.ObjectMetadata;
-import com.amazonaws.services.s3.model.S3ObjectSummary;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
+import software.amazon.awssdk.awscore.exception.AwsServiceException;
+import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.http.apache5.Apache5HttpClient;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3Configuration;
+import software.amazon.awssdk.services.s3.model.CommonPrefix;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.S3Object;
+import software.amazon.awssdk.services.s3.presigner.S3Presigner;
+import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 
 /**
  * An {@link MCRExternalStoreProvider} for s3 bucket.
  */
 public class MCRExternalStoreS3Provider implements MCRExternalStoreProvider {
 
+    /**
+     * Maximum validity of a presigned url with signature version 4.
+     */
+    public static final Duration MAX_DOWNLOAD_URL_VALIDITY = Duration.ofDays(7);
+
+    /**
+     * Property with the endpoints a store may use, separated by comma. An endpoint with protocol, e.g.
+     * {@code https://s3.example.org}, also restricts the protocol. If it is empty, any endpoint may be used.
+     */
+    public static final String ALLOWED_ENDPOINTS_PROPERTY = MCRExternalStoreConstants.PROPERTY_PREFIX
+        + "s3.AllowedEndpoints";
+
+    private static final String PROTOCOL_SEPARATOR = "://";
+
     private static final Logger LOGGER = LogManager.getLogger();
 
     private MCRExternalStoreS3Settings settings;
 
-    private AmazonS3 client;
+    private S3Client client;
+
+    private S3Presigner presigner;
+
+    /**
+     * Ensures that a validity does not exceed {@link #MAX_DOWNLOAD_URL_VALIDITY}.
+     *
+     * @param validity validity of download urls
+     * @throws IllegalArgumentException if the validity exceeds the maximum
+     */
+    public static void ensureValidDownloadUrlValidity(Duration validity) {
+        if (validity.compareTo(MAX_DOWNLOAD_URL_VALIDITY) > 0) {
+            throw new IllegalArgumentException("Download url validity " + validity + " exceeds maximum of "
+                + MAX_DOWNLOAD_URL_VALIDITY + " for presigned s3 urls");
+        }
+    }
+
+    /**
+     * Ensures that an endpoint is one of the allowed endpoints. An allowed endpoint without protocol allows any
+     * protocol, an allowed endpoint with protocol only this protocol.
+     *
+     * @param protocol protocol, used if the endpoint has none
+     * @param endpoint endpoint, with or without protocol
+     * @param allowedEndpoints allowed endpoints, any endpoint is allowed if it is empty
+     * @throws IllegalArgumentException if the endpoint is not allowed
+     */
+    public static void ensureAllowedEndpoint(String protocol, String endpoint, List<String> allowedEndpoints) {
+        if (allowedEndpoints.isEmpty()) {
+            return;
+        }
+        final String url = getEndpointUrl(protocol, endpoint);
+        final String host = url.substring(url.indexOf(PROTOCOL_SEPARATOR) + PROTOCOL_SEPARATOR.length());
+        if (allowedEndpoints.stream()
+            .noneMatch(a -> a.contains(PROTOCOL_SEPARATOR) ? a.equalsIgnoreCase(url) : a.equalsIgnoreCase(host))) {
+            throw new IllegalArgumentException("Endpoint is not allowed: " + url);
+        }
+    }
+
+    private static String getEndpointUrl(String protocol, String endpoint) {
+        return endpoint.contains(PROTOCOL_SEPARATOR) ? endpoint : protocol + PROTOCOL_SEPARATOR + endpoint;
+    }
+
+    private static List<String> getAllowedEndpoints() {
+        return MCRConfiguration2.getString(ALLOWED_ENDPOINTS_PROPERTY).stream()
+            .flatMap(MCRConfiguration2::splitValue).toList();
+    }
 
     @Override
     public void init(Map<String, String> settingsMap) {
         settings = MCRExternalStoreS3Settings.fromMap(settingsMap);
         client = createClient(settings);
+        presigner = createPresigner(settings);
     }
 
     @Override
     public InputStream newInputStream(String path) throws IOException {
-        return client.getObject(settings.bucket(), getKey(path)).getObjectContent();
+        return client.getObject(GetObjectRequest.builder().bucket(settings.bucket()).key(getKey(path)).build());
     }
 
     @Override
@@ -86,32 +151,48 @@ public class MCRExternalStoreS3Provider implements MCRExternalStoreProvider {
     }
 
     @Override
-    public MCRExternalStoreFileInfo getFileInfo(String path) {
-        final ObjectMetadata metadata = getObjectMetadata(path);
+    public MCRExternalStoreFileInfo getFileInfo(String path) throws IOException {
+        final HeadObjectResponse object;
+        try {
+            object = headObject(path);
+        } catch (AwsServiceException awsServiceException) {
+            if (awsServiceException.statusCode() == 404) {
+                final NoSuchFileException noSuchFileException = new NoSuchFileException(path);
+                noSuchFileException.initCause(awsServiceException);
+                throw noSuchFileException;
+            }
+            throw new MCRExternalStoreUnavailableException(getErrorMessage(awsServiceException),
+                awsServiceException);
+        } catch (SdkClientException sdkClientException) {
+            throw new MCRExternalStoreUnavailableException("Endpoint is not reachable: " + settings.endpoint(),
+                sdkClientException);
+        }
         final String parentPath = MCRExternalStoreUtils.getParentPath(path);
         final String name = MCRExternalStoreUtils.getFileName(path);
         return new MCRExternalStoreFileInfo.Builder(name, parentPath)
-            .checksum(metadata.getETag())
-            .size(metadata.getContentLength())
-            .lastModified(metadata.getLastModified())
+            .checksum(removeQuotes(object.eTag()))
+            .size(object.contentLength())
+            .lastModified(toDate(object.lastModified()))
             .directory(false)
             .build();
     }
 
     @Override
     public List<MCRExternalStoreFileInfo> listFileInfos(String path) throws IOException {
-        final ListObjectsV2Request listObjectsV2Request = new ListObjectsV2Request()
-            .withBucketName(settings.bucket())
-            .withPrefix(getKey(path))
-            .withDelimiter("/");
+        final ListObjectsV2Request listObjectsV2Request = ListObjectsV2Request.builder()
+            .bucket(settings.bucket())
+            .prefix(getKey(path))
+            .delimiter("/")
+            .build();
         return list(listObjectsV2Request);
     }
 
     @Override
     public List<MCRExternalStoreFileInfo> listFileInfosRecursive(String path) throws IOException {
-        final ListObjectsV2Request listObjectsV2Request = new ListObjectsV2Request()
-            .withBucketName(settings.bucket())
-            .withPrefix(getKey(path));
+        final ListObjectsV2Request listObjectsV2Request = ListObjectsV2Request.builder()
+            .bucket(settings.bucket())
+            .prefix(getKey(path))
+            .build();
         final List<MCRExternalStoreFileInfo> result = list(listObjectsV2Request);
         final Set<MCRExternalStoreFileInfo> directories = new HashSet<>();
         for (MCRExternalStoreFileInfo file : result) {
@@ -122,90 +203,126 @@ public class MCRExternalStoreS3Provider implements MCRExternalStoreProvider {
     }
 
     @Override
-    public URL getDownloadUrl(String path) {
-        final GeneratePresignedUrlRequest generatePresignedUrlRequest
-            = new GeneratePresignedUrlRequest(settings.bucket(), getKey(path)).withMethod(HttpMethod.GET)
-                .withExpiration(getExpirationDate());
-        return client.generatePresignedUrl(generatePresignedUrlRequest);
-    }
-
-    private Date getExpirationDate() {
-        final Date expiration = new Date();
-        final long expTimeMillis = expiration.getTime() + 1000 * 60 * 60;
-        expiration.setTime(expTimeMillis);
-        return expiration;
-    }
-
-    @Override
-    public void ensureReadAccess() {
-        try {
-            client.headBucket(new HeadBucketRequest(settings.bucket()));
-        } catch (AmazonServiceException amazonServiceException) {
-            LOGGER.warn("Bucket head request failed", amazonServiceException);
-            if (amazonServiceException.getStatusCode() == 403) {
-                throw new MCRExternalStoreNoAccessException(amazonServiceException.getErrorMessage(),
-                    amazonServiceException);
-            }
-            throw new MCRExternalStoreNoAccessException("Test failed.", amazonServiceException);
-        }
-    }
-
-    @Override
-    public URL getEndpointUrl() throws MalformedURLException, URISyntaxException {
-        String url;
-        if (settings.pathStyleAccess()) {
-            url = settings.protocol() + "://" + settings.endpoint();
-        } else {
-            url = settings.protocol() + "://" + settings.bucket() + "." + settings.endpoint();
-        }
-        return new URI(url).toURL();
+    public URL getDownloadUrl(String path, Duration validity) {
+        ensureValidDownloadUrlValidity(validity);
+        final GetObjectPresignRequest presignRequest = GetObjectPresignRequest.builder()
+            .getObjectRequest(GetObjectRequest.builder().bucket(settings.bucket()).key(getKey(path)).build())
+            .signatureDuration(validity)
+            .build();
+        return presigner.presignGetObject(presignRequest).url();
     }
 
     /**
-     * Builds {@link AmazonS3} instance by given {@link MCRExternalStoreS3Settings}.
+     * {@inheritDoc}
+     *
+     * @throws IllegalArgumentException if the endpoint is not one of the allowed endpoints
+     */
+    @Override
+    public void ensureReadAccess() {
+        ensureAllowedEndpoint(settings.protocol(), settings.endpoint(), getAllowedEndpoints());
+        try {
+            client.headBucket(HeadBucketRequest.builder().bucket(settings.bucket()).build());
+        } catch (AwsServiceException awsServiceException) {
+            LOGGER.warn("Bucket head request failed", awsServiceException);
+            if (awsServiceException.statusCode() == 403) {
+                throw new MCRExternalStoreUnavailableException(getErrorMessage(awsServiceException),
+                    awsServiceException);
+            }
+            if (awsServiceException.statusCode() == 404) {
+                throw new MCRExternalStoreUnavailableException("Bucket does not exist: " + settings.bucket(),
+                    awsServiceException);
+            }
+            throw new MCRExternalStoreUnavailableException("Test failed.", awsServiceException);
+        } catch (SdkClientException sdkClientException) {
+            LOGGER.warn("Bucket head request failed", sdkClientException);
+            throw new MCRExternalStoreUnavailableException("Endpoint is not reachable: " + settings.endpoint(),
+                sdkClientException);
+        }
+    }
+
+    /**
+     * Builds {@link S3Client} instance by given {@link MCRExternalStoreS3Settings}.
      *
      * @param settings the settings
      * @return the client
      */
-    protected static AmazonS3 createClient(MCRExternalStoreS3Settings settings) {
-        final ClientConfiguration clientConfig = new ClientConfiguration()
-            .withProtocol(Protocol.valueOf(settings.protocol().toUpperCase(Locale.ROOT)));
-        final AWSCredentials credentials = new BasicAWSCredentials(settings.accessKey(), settings.secretKey());
-        final AmazonS3ClientBuilder builder = AmazonS3ClientBuilder.standard()
-            .withEndpointConfiguration(
-                new AwsClientBuilder.EndpointConfiguration(settings.endpoint(), settings.signingRegion()))
-            .withPathStyleAccessEnabled(settings.pathStyleAccess())
-            .withClientConfiguration(clientConfig)
-            .withCredentials(new AWSStaticCredentialsProvider(credentials));
-        return builder.build();
+    protected static S3Client createClient(MCRExternalStoreS3Settings settings) {
+        return S3Client.builder()
+            .endpointOverride(getEndpointUri(settings))
+            .region(Region.of(settings.signingRegion()))
+            .credentialsProvider(getCredentialsProvider(settings))
+            .serviceConfiguration(getServiceConfiguration(settings))
+            .httpClientBuilder(Apache5HttpClient.builder().useIdleConnectionReaper(false))
+            .build();
+    }
+
+    /**
+     * Builds {@link S3Presigner} instance by given {@link MCRExternalStoreS3Settings}.
+     *
+     * @param settings the settings
+     * @return the presigner
+     */
+    protected static S3Presigner createPresigner(MCRExternalStoreS3Settings settings) {
+        return S3Presigner.builder()
+            .endpointOverride(getEndpointUri(settings))
+            .region(Region.of(settings.signingRegion()))
+            .credentialsProvider(getCredentialsProvider(settings))
+            .serviceConfiguration(getServiceConfiguration(settings))
+            .build();
+    }
+
+    private static URI getEndpointUri(MCRExternalStoreS3Settings settings) {
+        return URI.create(getEndpointUrl(settings.protocol(), settings.endpoint()));
+    }
+
+    private static StaticCredentialsProvider getCredentialsProvider(MCRExternalStoreS3Settings settings) {
+        return StaticCredentialsProvider.create(AwsBasicCredentials.create(settings.accessKey(),
+            settings.secretKey()));
+    }
+
+    private static S3Configuration getServiceConfiguration(MCRExternalStoreS3Settings settings) {
+        return S3Configuration.builder().pathStyleAccessEnabled(settings.pathStyleAccess()).build();
+    }
+
+    private static String getErrorMessage(AwsServiceException exception) {
+        return Optional.ofNullable(exception.awsErrorDetails()).map(AwsErrorDetails::errorMessage)
+            .orElseGet(exception::getMessage);
+    }
+
+    private static String removeQuotes(String eTag) {
+        return eTag == null ? null : eTag.replace("\"", "");
+    }
+
+    private static Date toDate(Instant instant) {
+        return instant == null ? null : Date.from(instant);
     }
 
     private List<MCRExternalStoreFileInfo> list(ListObjectsV2Request listObjectsV2Request) throws IOException {
-        ListObjectsV2Result listObjectsV2Result = null;
         final List<MCRExternalStoreFileInfo> fileInfos = new ArrayList<>();
+        ListObjectsV2Request request = listObjectsV2Request;
+        ListObjectsV2Response response;
         do {
-            if (listObjectsV2Result != null) {
-                listObjectsV2Request.setContinuationToken(listObjectsV2Result.getNextContinuationToken());
-            }
-            listObjectsV2Result = client.listObjectsV2(listObjectsV2Request);
-            listObjectsV2Result.getObjectSummaries().stream().map(this::toFileInfo).forEach(fileInfos::add);
-            listObjectsV2Result.getCommonPrefixes().stream().map(this::toDirectoryInfo).forEach(fileInfos::add);
-        } while (listObjectsV2Result.isTruncated());
+            response = client.listObjectsV2(request);
+            response.contents().stream().map(this::toFileInfo).forEach(fileInfos::add);
+            response.commonPrefixes().stream().map(CommonPrefix::prefix).map(this::toDirectoryInfo)
+                .forEach(fileInfos::add);
+            request = request.toBuilder().continuationToken(response.nextContinuationToken()).build();
+        } while (Boolean.TRUE.equals(response.isTruncated()));
         return fileInfos;
     }
 
     /**
-     * Maps {@link S3ObjectSummary} to {@link MCRExternalStoreFileInfo}.
+     * Maps {@link S3Object} to {@link MCRExternalStoreFileInfo}.
      *
-     * @param summary the object summary
+     * @param object the object
      * @return file info
      */
-    protected MCRExternalStoreFileInfo toFileInfo(S3ObjectSummary summary) {
-        final String fileName = MCRExternalStoreUtils.getFileName(summary.getKey());
-        final String parentPath = removeDirectory(MCRExternalStoreUtils.getParentPath(summary.getKey()));
+    protected MCRExternalStoreFileInfo toFileInfo(S3Object object) {
+        final String fileName = MCRExternalStoreUtils.getFileName(object.key());
+        final String parentPath = removeDirectory(MCRExternalStoreUtils.getParentPath(object.key()));
         return new MCRExternalStoreFileInfo.Builder(fileName, parentPath)
-            .size(summary.getSize()).directory(false).lastModified(summary.getLastModified())
-            .checksum(summary.getETag()).build();
+            .size(object.size()).directory(false).lastModified(toDate(object.lastModified()))
+            .checksum(removeQuotes(object.eTag())).build();
     }
 
     /**
@@ -221,8 +338,8 @@ public class MCRExternalStoreS3Provider implements MCRExternalStoreProvider {
             .build();
     }
 
-    private ObjectMetadata getObjectMetadata(String path) {
-        return client.getObjectMetadata(settings.bucket(), getKey(path));
+    private HeadObjectResponse headObject(String path) {
+        return client.headObject(HeadObjectRequest.builder().bucket(settings.bucket()).key(getKey(path)).build());
     }
 
     private String getKey(String path) {
