@@ -92,9 +92,9 @@ public final class MCRExternalStoreDownloadProxies {
     /**
      * Returns the download url of a file routed through a download proxy.
      * <p>
-     * The proxy servlet gets the path of the file in the store and a token, see
-     * {@link #getInternalDownloadUrl(MCRObjectID, String)}. Further proxies get the path and query of the download
-     * url, which they forward to the endpoint of the store.
+     * The proxy servlet gets the path of the file in the store and a download token, see
+     * {@link #getInternalDownloadUrl(MCRObjectID, String)}, or the query of the download url. Further proxies get the
+     * path and query of the download url, which they forward to the endpoint of the store.
      *
      * @param id id of the download proxy
      * @param derivateId derivate id of the store
@@ -107,14 +107,26 @@ public final class MCRExternalStoreDownloadProxies {
             return Optional.empty();
         }
         if (INTERNAL.equals(id)) {
-            return getInternalDownloadUrl(derivateId, path);
+            if (isDownloadTokenEnabled()) {
+                return getInternalDownloadUrl(derivateId, path);
+            }
+            return getServletUrl().map(url -> url + "/" + derivateId + "/" + encodePath(path) + getQuery(downloadUrl));
         }
         return MCRConfiguration2.getString(PROPERTY_PREFIX + id + URL_SUFFIX)
             .map(url -> getProxyDownloadUrl(url, downloadUrl));
     }
 
     /**
-     * Returns the download url of a file routed through the proxy servlet.
+     * Checks if the proxy servlet gets download tokens instead of the query of the download urls.
+     *
+     * @return true if download tokens are enabled
+     */
+    public static boolean isDownloadTokenEnabled() {
+        return MCRConfiguration2.getBoolean(SERVLET_PREFIX + "DownloadToken").orElse(false);
+    }
+
+    /**
+     * Returns the download url of a file routed through the proxy servlet with a download token.
      * <p>
      * The url carries a short-lived token for the file instead of the signed download url of the store, so neither
      * the endpoint nor the credentials or signature of the store are handed out.

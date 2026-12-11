@@ -37,6 +37,7 @@ import java.util.function.Supplier;
 import org.junit.Before;
 import org.junit.Test;
 import org.mycore.common.MCRStoreTestCase;
+import org.mycore.common.config.MCRConfiguration2;
 import org.mycore.datamodel.metadata.MCRMetaLinkID;
 import org.mycore.datamodel.metadata.MCRMetadataManager;
 import org.mycore.datamodel.metadata.MCRObjectID;
@@ -72,6 +73,8 @@ import jakarta.ws.rs.core.UriBuilder;
 import jakarta.ws.rs.core.UriInfo;
 
 public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
+
+    private static final String DOWNLOAD_TOKEN = "MCR.ExternalStore.ProxyServlet.DownloadToken";
 
     private static final String STORE_TYPE = MCRExternalStoreTestUtils.STORE_TYPE;
 
@@ -267,6 +270,15 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
     public void testGetDownloadUrl_internalDownloadProxy() throws Exception {
         final MCRObjectID storeId = createStore(MCRExternalStoreDownloadProxies.INTERNAL);
         addFiles(storeId);
+        assertEquals(MCRExternalStoreTestUtils.PROXY_SERVLET_URL + "/" + storeId + "/dir/file.txt"
+            + MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY, createResource(storeId).getDownloadUrl(FILE_PATH).url());
+    }
+
+    @Test
+    public void testGetDownloadUrl_internalDownloadProxyWithDownloadToken() throws Exception {
+        MCRConfiguration2.set(DOWNLOAD_TOKEN, "true");
+        final MCRObjectID storeId = createStore(MCRExternalStoreDownloadProxies.INTERNAL);
+        addFiles(storeId);
         final String url = createResource(storeId).getDownloadUrl(FILE_PATH).url();
         final String prefix = MCRExternalStoreTestUtils.PROXY_SERVLET_URL + "/" + storeId + "/dir/file.txt?token=";
         assertTrue(url.startsWith(prefix));
@@ -282,6 +294,10 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
             .checksum(CHECKSUM).lastModified(new Date()).build();
         MCRExternalStoreInfoIndexManager.getInfoIndex().addFileInfos(storeId, List.of(file));
         MCRExternalStoreTestProvider.putFile("dir/a b?.txt", file);
+        assertEquals(MCRExternalStoreTestUtils.PROXY_SERVLET_URL + "/" + storeId + "/dir/a%20b%3F.txt"
+            + MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY,
+            createResource(storeId).getDownloadUrl("/dir/a b?.txt").url());
+        MCRConfiguration2.set(DOWNLOAD_TOKEN, "true");
         final String url = createResource(storeId).getDownloadUrl("/dir/a b?.txt").url();
         final String prefix = MCRExternalStoreTestUtils.PROXY_SERVLET_URL + "/" + storeId + "/dir/a%20b%3F.txt?token=";
         assertTrue(url.startsWith(prefix));

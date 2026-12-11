@@ -338,7 +338,8 @@ public class MCRExternalStoreResource {
     private String createDownloadUrl(String path) {
         final MCRExternalStore store = MCRExternalStoreService.getInstance().getStore(derivateId);
         final String downloadProxy = store.getDownloadProxy();
-        if (MCRExternalStoreDownloadProxies.INTERNAL.equals(downloadProxy)) {
+        if (MCRExternalStoreDownloadProxies.INTERNAL.equals(downloadProxy)
+            && MCRExternalStoreDownloadProxies.isDownloadTokenEnabled()) {
             return MCRExternalStoreDownloadProxies.getInternalDownloadUrl(derivateId, path)
                 .orElseThrow(() -> unavailableDownloadProxy(downloadProxy));
         }

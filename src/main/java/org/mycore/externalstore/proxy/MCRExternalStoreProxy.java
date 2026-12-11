@@ -123,7 +123,7 @@ public class MCRExternalStoreProxy extends ProxyServlet {
         final Optional<URL> downloadUrl;
         try {
             downloadUrl = resolveDownloadUrl(MCRObjectID.getInstance(pathSplit[1]), pathSplit[2],
-                servletRequest.getParameter(MCRExternalStoreDownloadToken.PARAMETER));
+                servletRequest.getQueryString());
         } catch (MCRExternalStoreException e) {
             LOGGER.error("Cannot resolve download url of {}", pathInfo, e);
             servletResponse.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
@@ -140,13 +140,13 @@ public class MCRExternalStoreProxy extends ProxyServlet {
         super.service(servletRequest, servletResponse);
     }
 
-    private static Optional<URL> resolveDownloadUrl(MCRObjectID derivateId, String path, String token) {
+    private static Optional<URL> resolveDownloadUrl(MCRObjectID derivateId, String path, String query) {
         MCRSessionMgr.unlock();
         final MCRSession session = MCRSessionMgr.getCurrentSession();
         try {
             MCRTransactionManager.beginTransactions();
             try {
-                return MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, path, token);
+                return MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, path, query);
             } finally {
                 MCRTransactionManager.rollbackTransactions();
             }

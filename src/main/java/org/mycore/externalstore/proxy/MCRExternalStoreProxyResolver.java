@@ -18,7 +18,14 @@
 
 package org.mycore.externalstore.proxy;
 
+import java.net.MalformedURLException;
+import java.net.URI;
 import java.net.URL;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 
 import org.mycore.datamodel.metadata.MCRObjectID;
@@ -35,8 +42,8 @@ import org.mycore.externalstore.model.MCRExternalStoreFileInfo.FileFlag;
  * Resolves the requests of the proxy servlet to download urls of the stores.
  * <p>
  * The proxy servlet only forwards downloads, which the REST API hands out: the store has to use the proxy servlet as
- * download proxy, the file has to be downloadable and the request has to carry a valid download token for the file.
- * So the proxy servlet cannot be used to reach other resources of an endpoint.
+ * download proxy, the file has to be downloadable and the request has to carry a valid download token for the file or
+ * the query of its download url. So the proxy servlet cannot be used to reach other resources of an endpoint.
  */
 public final class MCRExternalStoreProxyResolver {
 
@@ -44,18 +51,22 @@ public final class MCRExternalStoreProxyResolver {
     }
 
     /**
-     * Resolves a request of the proxy servlet to the download url of a file.
+     * Resolves a request of the proxy servlet to the url the request is forwarded to.
      * <p>
-     * The request must carry a valid {@link MCRExternalStoreDownloadToken} for the file, which the REST API has
-     * handed out. The download url is created here and never leaves the server.
+     * With download tokens, the request must carry a valid {@link MCRExternalStoreDownloadToken} for the file, the
+     * download url is created here and never leaves the server. Otherwise, the request must carry the query of the
+     * download url, which the REST API has handed out, e.g. the signature of a presigned url.
      *
      * @param derivateId derivate id of the store
      * @param path path of the file in the store
-     * @param token download token of the request
-     * @return download url of the file or empty if the request must not be forwarded
+     * @param query query of the request
+     * @return url to forward the request to or empty if the request must not be forwarded
      */
-    public static Optional<URL> resolveDownloadUrl(MCRObjectID derivateId, String path, String token) {
-        if (!MCRExternalStoreDownloadToken.isValid(token, derivateId, path)) {
+    public static Optional<URL> resolveDownloadUrl(MCRObjectID derivateId, String path, String query) {
+        final Map<String, String> parameters = getParameters(query);
+        final boolean downloadToken = MCRExternalStoreDownloadProxies.isDownloadTokenEnabled();
+        if (downloadToken && !MCRExternalStoreDownloadToken.isValid(
+            parameters.get(MCRExternalStoreDownloadToken.PARAMETER), derivateId, path)) {
             return Optional.empty();
         }
         final MCRExternalStore store;
@@ -72,12 +83,36 @@ public final class MCRExternalStoreProxyResolver {
         if (!downloadable) {
             return Optional.empty();
         }
-        return Optional.of(store.getStoreProvider().getDownloadUrl(path,
-            MCRExternalStoreConstants.DOWNLOAD_URL_VALIDITY));
+        final URL downloadUrl = store.getStoreProvider().getDownloadUrl(path,
+            MCRExternalStoreConstants.DOWNLOAD_URL_VALIDITY);
+        if (downloadToken) {
+            return Optional.of(downloadUrl);
+        }
+        if (!parameters.keySet().containsAll(getParameters(downloadUrl.getQuery()).keySet())) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(URI.create(downloadUrl.getProtocol() + "://" + downloadUrl.getAuthority()
+                + downloadUrl.getPath() + "?" + query).toURL());
+        } catch (IllegalArgumentException | MalformedURLException e) {
+            return Optional.empty();
+        }
     }
 
     private static boolean isDownloadable(MCRExternalStoreFileInfo fileInfo) {
         return !fileInfo.isDirectory() && !fileInfo.flags().contains(FileFlag.ARCHIVE_ENTRY)
             && fileInfo.size() != null && fileInfo.size() <= MCRExternalStoreConstants.MAX_DOWNLOAD_SIZE;
+    }
+
+    private static Map<String, String> getParameters(String query) {
+        if (query == null || query.isEmpty()) {
+            return Map.of();
+        }
+        final Map<String, String> parameters = new HashMap<>();
+        Arrays.stream(query.split("&"))
+            .map(parameter -> parameter.split("=", 2))
+            .forEach(pair -> parameters.putIfAbsent(URLDecoder.decode(pair[0], StandardCharsets.UTF_8),
+                pair.length > 1 ? URLDecoder.decode(pair[1], StandardCharsets.UTF_8) : ""));
+        return parameters;
     }
 }
