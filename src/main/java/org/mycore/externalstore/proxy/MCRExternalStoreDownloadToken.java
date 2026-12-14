@@ -24,18 +24,22 @@ import java.util.Objects;
 import java.util.Optional;
 
 import org.mycore.datamodel.metadata.MCRObjectID;
+import org.mycore.externalstore.MCRExternalStoreDownloadProxies;
 import org.mycore.frontend.jersey.MCRJWTUtil;
 
 import com.auth0.jwt.JWT;
+import com.auth0.jwt.JWTCreator;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.auth0.jwt.exceptions.JWTVerificationException;
 import com.auth0.jwt.interfaces.DecodedJWT;
 
 /**
- * Short-lived token that allows the proxy servlet to download a single file of a store.
+ * Short-lived token that allows a download proxy to download a single file of a store.
  * <p>
  * The token is signed with the JSON Web Token secret of the application. Its audience differs from the audiences
- * of the REST API, so it cannot be used to authenticate anywhere else.
+ * of the REST API, so it cannot be used to authenticate anywhere else. A token for a download proxy other than
+ * {@link MCRExternalStoreDownloadProxies#INTERNAL} carries its id and is only valid for it, a token of the proxy
+ * servlet carries no id.
  */
 public final class MCRExternalStoreDownloadToken {
 
@@ -51,6 +55,8 @@ public final class MCRExternalStoreDownloadToken {
 
     private static final String CLAIM_PATH = "mcr:path";
 
+    private static final String CLAIM_PROXY = "mcr:proxy";
+
     private MCRExternalStoreDownloadToken() {
     }
 
@@ -64,14 +70,33 @@ public final class MCRExternalStoreDownloadToken {
      * @throws IllegalStateException if the JSON Web Token secret is not initialized
      */
     public static String create(MCRObjectID derivateId, String path, Duration validity) {
+        return create(derivateId, path, MCRExternalStoreDownloadProxies.INTERNAL, validity);
+    }
+
+    /**
+     * Creates a token for the download of a file through a download proxy.
+     *
+     * @param derivateId derivate id of the store
+     * @param path path of the file in the store
+     * @param downloadProxy id of the download proxy
+     * @param validity validity of the token
+     * @return the token
+     * @throws IllegalStateException if the JSON Web Token secret is not initialized
+     * @throws NullPointerException if the download proxy is null
+     */
+    public static String create(MCRObjectID derivateId, String path, String downloadProxy, Duration validity) {
+        Objects.requireNonNull(downloadProxy, "Download proxy is required");
         final Instant now = Instant.now();
-        return JWT.create()
+        final JWTCreator.Builder builder = JWT.create()
             .withAudience(AUDIENCE)
             .withSubject(derivateId.toString())
             .withClaim(CLAIM_PATH, path)
             .withIssuedAt(now)
-            .withExpiresAt(now.plus(validity))
-            .sign(getAlgorithm());
+            .withExpiresAt(now.plus(validity));
+        if (!MCRExternalStoreDownloadProxies.INTERNAL.equals(downloadProxy)) {
+            builder.withClaim(CLAIM_PROXY, downloadProxy);
+        }
+        return builder.sign(getAlgorithm());
     }
 
     /**
@@ -83,7 +108,20 @@ public final class MCRExternalStoreDownloadToken {
      * @return true if the token is valid for the file
      */
     public static boolean isValid(String token, MCRObjectID derivateId, String path) {
-        if (token == null || token.isEmpty()) {
+        return isValid(token, derivateId, path, MCRExternalStoreDownloadProxies.INTERNAL);
+    }
+
+    /**
+     * Checks if a token allows the download of a file through a download proxy.
+     *
+     * @param token the token
+     * @param derivateId derivate id of the store
+     * @param path path of the file in the store
+     * @param downloadProxy id of the download proxy
+     * @return true if the token is valid for the file and the download proxy
+     */
+    public static boolean isValid(String token, MCRObjectID derivateId, String path, String downloadProxy) {
+        if (token == null || token.isEmpty() || downloadProxy == null) {
             return false;
         }
         final Optional<Algorithm> algorithm = Optional.ofNullable(MCRJWTUtil.getJWTAlgorithm());
@@ -101,7 +139,10 @@ public final class MCRExternalStoreDownloadToken {
         } catch (JWTVerificationException e) {
             return false;
         }
-        return Objects.equals(path, jwt.getClaim(CLAIM_PATH).asString()) && jwt.getExpiresAtAsInstant() != null;
+        final String expectedProxy = MCRExternalStoreDownloadProxies.INTERNAL.equals(downloadProxy) ? null
+            : downloadProxy;
+        return Objects.equals(path, jwt.getClaim(CLAIM_PATH).asString()) && jwt.getExpiresAtAsInstant() != null
+            && Objects.equals(expectedProxy, jwt.getClaim(CLAIM_PROXY).asString());
     }
 
     private static Algorithm getAlgorithm() {

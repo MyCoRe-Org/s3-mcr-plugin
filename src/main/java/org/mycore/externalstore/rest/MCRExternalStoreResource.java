@@ -338,11 +338,6 @@ public class MCRExternalStoreResource {
     private String createDownloadUrl(String path) {
         final MCRExternalStore store = MCRExternalStoreService.getInstance().getStore(derivateId);
         final String downloadProxy = store.getDownloadProxy();
-        if (MCRExternalStoreDownloadProxies.INTERNAL.equals(downloadProxy)
-            && MCRExternalStoreDownloadProxies.isDownloadTokenEnabled()) {
-            return MCRExternalStoreDownloadProxies.getInternalDownloadUrl(derivateId, path)
-                .orElseThrow(() -> unavailableDownloadProxy(downloadProxy));
-        }
         final URL downloadUrl = store.getStoreProvider()
             .getDownloadUrl(path, MCRExternalStoreConstants.DOWNLOAD_URL_VALIDITY);
         if (downloadProxy == null) {
@@ -357,7 +352,8 @@ public class MCRExternalStoreResource {
     }
 
     private WebApplicationException unavailableDownloadProxy(String downloadProxy) {
-        LOGGER.warn("Download proxy {} of store {} is not configured", downloadProxy, derivateId);
+        LOGGER.warn("Download proxy {} of store {} is not configured or not bound to its endpoint", downloadProxy,
+            derivateId);
         return error(Response.Status.SERVICE_UNAVAILABLE.getStatusCode(), "Download proxy is not available");
     }
 

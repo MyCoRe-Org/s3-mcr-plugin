@@ -29,6 +29,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.mycore.common.MCRTestCase;
 import org.mycore.datamodel.metadata.MCRObjectID;
+import org.mycore.externalstore.MCRExternalStoreDownloadProxies;
 import org.mycore.externalstore.MCRExternalStoreTestUtils;
 import org.mycore.frontend.jersey.MCRJWTUtil;
 
@@ -54,6 +55,30 @@ public class MCRExternalStoreDownloadTokenTest extends MCRTestCase {
     public void testIsValid() {
         final String token = MCRExternalStoreDownloadToken.create(derivateId, PATH, VALIDITY);
         assertTrue(MCRExternalStoreDownloadToken.isValid(token, derivateId, PATH));
+    }
+
+    @Test
+    public void testIsValid_downloadProxy() {
+        final String token = MCRExternalStoreDownloadToken.create(derivateId, PATH, "gateway", VALIDITY);
+        assertTrue(MCRExternalStoreDownloadToken.isValid(token, derivateId, PATH, "gateway"));
+        assertFalse(MCRExternalStoreDownloadToken.isValid(token, derivateId, PATH));
+        assertFalse(MCRExternalStoreDownloadToken.isValid(token, derivateId, PATH, "campus"));
+    }
+
+    @Test
+    public void testIsValid_withoutDownloadProxy() {
+        final String token = MCRExternalStoreDownloadToken.create(derivateId, PATH, VALIDITY);
+        assertFalse(MCRExternalStoreDownloadToken.isValid(token, derivateId, PATH, null));
+        assertThrows(NullPointerException.class, () -> MCRExternalStoreDownloadToken.create(derivateId, PATH, null,
+            VALIDITY));
+    }
+
+    @Test
+    public void testIsValid_internalTokenForDownloadProxy() {
+        final String token = MCRExternalStoreDownloadToken.create(derivateId, PATH, VALIDITY);
+        assertFalse(MCRExternalStoreDownloadToken.isValid(token, derivateId, PATH, "gateway"));
+        assertTrue(MCRExternalStoreDownloadToken.isValid(token, derivateId, PATH,
+            MCRExternalStoreDownloadProxies.INTERNAL));
     }
 
     @Test
