@@ -35,6 +35,8 @@ import org.mycore.common.MCRSessionMgr;
 import org.mycore.common.MCRStoreTestCase;
 import org.mycore.common.MCRUserInformation;
 import org.mycore.common.config.MCRConfiguration2;
+import org.mycore.common.events.MCREvent;
+import org.mycore.common.events.MCREventManager;
 import org.mycore.datamodel.metadata.MCRMetaClassification;
 import org.mycore.datamodel.metadata.MCRMetaLangText;
 import org.mycore.datamodel.metadata.MCRMetaLinkID;
@@ -67,7 +69,6 @@ public class MCRExternalStoreServiceTest extends MCRStoreTestCase {
     protected Map<String, String> getTestProperties() {
         final Map<String, String> testProperties = super.getTestProperties();
         MCRExternalStoreTestUtils.addTestProperties(testProperties);
-        testProperties.put("MCR.EventHandler.MCRPath.70.Class", MCRExternalStoreEventHandler.class.getName());
         return testProperties;
     }
 
@@ -229,14 +230,20 @@ public class MCRExternalStoreServiceTest extends MCRStoreTestCase {
 
     @Test
     public void testSaveArchiveInfos_replacesIndexedEntries() throws Exception {
-        MCRExternalStoreService.createStoreInfo(derivateId);
-        MCRExternalStoreService.saveArchiveInfos(derivateId,
-            List.of(new MCRExternalStoreArchiveInfo("file.txt", List.of(entry("a.txt")))));
-        assertEquals(Set.of(FileFlag.ARCHIVE), getIndex().findFileInfo(derivateId, "file.txt").get().flags());
-        assertEquals(List.of("a.txt"), listEntries());
-        MCRExternalStoreService.saveArchiveInfos(derivateId,
-            List.of(new MCRExternalStoreArchiveInfo("file.txt", List.of(entry("b.txt")))));
-        assertEquals(List.of("b.txt"), listEntries());
+        final MCRExternalStoreEventHandler eventHandler = new MCRExternalStoreEventHandler();
+        MCREventManager.getInstance().addEventHandler(MCREvent.ObjectType.PATH, eventHandler);
+        try {
+            MCRExternalStoreService.createStoreInfo(derivateId);
+            MCRExternalStoreService.saveArchiveInfos(derivateId,
+                List.of(new MCRExternalStoreArchiveInfo("file.txt", List.of(entry("a.txt")))));
+            assertEquals(Set.of(FileFlag.ARCHIVE), getIndex().findFileInfo(derivateId, "file.txt").get().flags());
+            assertEquals(List.of("a.txt"), listEntries());
+            MCRExternalStoreService.saveArchiveInfos(derivateId,
+                List.of(new MCRExternalStoreArchiveInfo("file.txt", List.of(entry("b.txt")))));
+            assertEquals(List.of("b.txt"), listEntries());
+        } finally {
+            MCREventManager.getInstance().removeEventHandler(MCREvent.ObjectType.PATH, eventHandler);
+        }
     }
 
     @Test
