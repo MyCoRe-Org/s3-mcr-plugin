@@ -33,6 +33,7 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.NamedQueries;
@@ -45,7 +46,8 @@ import jakarta.persistence.Transient;
  * Also, a file can be a directory.
  */
 @Entity
-@Table(name = "MCRExternalStoreFileInfo")
+@Table(name = "MCRExternalStoreFileInfo",
+    indexes = @Index(name = "MCRExternalStoreFileInfo_path", columnList = "store_info_id, parent_path, name"))
 @NamedQueries({
     @NamedQuery(name = "MCRExternalStoreFileInfo.findAll", query = "SELECT i FROM MCRExternalStoreFileInfoData i"),
 })

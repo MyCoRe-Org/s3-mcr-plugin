@@ -180,6 +180,7 @@ Besides the permissions on object and derivate, the REST API checks the rules of
 | `POST` | `/objects/{mcrid}/external`                            | creates a store as new derivate, responds with `201` and its location |
 | `GET`  | `/external/download-proxies`                           | lists the download proxies the stores can use                        |
 | `GET`  | `/objects/{mcrid}/derivates/{derid}/external`          | returns the type, the status of the index and the download proxy     |
+| `POST` | `.../external/archives`                                | resolves the archives again by a job, responds with `202`            |
 | `GET`  | `/objects/{mcrid}/derivates/{derid}/external/settings` | returns the settings without secrets                                 |
 | `PUT`  | `/objects/{mcrid}/derivates/{derid}/external/settings` | replaces the settings, the file infos are kept                       |
 | `GET`  | `.../external/download-proxy`                          | returns the download proxy                                           |
@@ -201,6 +202,14 @@ The settings can only be replaced if the store is ready, otherwise the request i
 The file infos are not changed afterwards, they ensure the integrity of the files.
 A failed store can be deleted and created again.
 
+Archives are resolved by a job of their own after the file infos have been created, so the other files can already be listed and downloaded.
+Its status is returned as `archiveIndexStatus` like the `indexStatus`.
+The entries of the archives are replaced when the job has finished.
+Users who can manage the store can start the job again with `archives`, e.g. after `MCR.ExternalStore.Service.ResolveArchives.MaxFileSize` has been changed.
+While the archives are resolved, the settings cannot be replaced and the job cannot be started again.
+If the job has been started twice anyway, the newer job is skipped.
+An archive that cannot be read and an entry whose path exists already are skipped with a warning in the log, the other archives are resolved nevertheless.
+
 The settings are read and written in the same form, which is described per store type by
 `MCR.ExternalStore.<type>.Settings.Class`. Unknown settings are rejected with `400`.
 Secrets like the `secretKey` of S3 can only be written, the settings of a store are returned without them.
@@ -215,7 +224,7 @@ the client is redirected (`303`) to the download url of the file.
 Archives are listed if JSON is the preferred media type in the `Accept` header, otherwise they are downloaded.
 Before a download, the file is compared with the indexed file. If it differs, the download is rejected with `409` and the file has to be restored in the store.
 Files larger than `MCR.ExternalStore.MaxDownloadSize` are rejected with `403`.
-Listings are paged with the query parameters `offset` and `limit`, the total count is returned in the header `X-Total-Count`.
+Listings are ordered by name and paged with the query parameters `offset` and `limit`, the total count is returned in the header `X-Total-Count`.
 
 The `message` and `detail` of an error are also returned in the headers `X-Error-Message` and `X-Error-Detail`.
 If a store is not available with the given settings, the reason is not returned, but logged.

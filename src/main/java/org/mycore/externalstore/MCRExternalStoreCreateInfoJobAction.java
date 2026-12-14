@@ -75,7 +75,7 @@ public class MCRExternalStoreCreateInfoJobAction extends MCRJobAction {
     }
 
     /**
-     * Derives the status of the file infos of a store from its jobs.
+     * Derives the status of the file infos or the archive entries of a store from the jobs which create them.
      * <p>
      * A job with status {@link MCRJobStatus#ERROR} is retried, so the store is pending.
      *

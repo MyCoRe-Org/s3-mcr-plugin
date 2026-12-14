@@ -55,6 +55,12 @@
                   {{ i18n.settings }}
                 </b-dropdown-item>
                 <b-dropdown-item
+                  v-if="derivate.canManage"
+                  :disabled="isPending(derivate.id) || resolvingArchives[derivate.id] === true"
+                  v-on:click="startResolveArchives(derivate)">
+                  {{ i18n.resolveArchives }}
+                </b-dropdown-item>
+                <b-dropdown-item
                   v-if="derivate.canEdit"
                   :href="`${baseUrl}editor/editor-derivate.xed?derivateid=${derivate.id}`">
                   {{ i18n.manageDerivate }}
@@ -78,6 +84,23 @@
           </b-alert>
           <b-alert :show="indexStatuses[derivate.id] === 'FAILED'" variant="danger" class="m-2">
             {{ i18n.indexFailed }}
+          </b-alert>
+          <b-alert
+            :show="isArchivesPending(derivate.id)"
+            variant="info"
+            class="m-2">
+            <b-spinner small class="mr-2" />{{ i18n.archivesPending }}
+          </b-alert>
+          <b-alert :show="archiveStatuses[derivate.id] === 'FAILED'" variant="warning" class="m-2">
+            {{ i18n.archivesFailed }}
+          </b-alert>
+          <b-alert
+            :show="actionErrors[derivate.id] !== undefined"
+            variant="danger"
+            class="m-2"
+            dismissible
+            v-on:dismissed="$delete(actionErrors, derivate.id)">
+            {{ i18n.resolveArchivesError }} {{ actionErrors[derivate.id] }}
           </b-alert>
           <file-browser-derivate
             :key="`${derivate.id}-${reloadKeys[derivate.id] || 0}`"
@@ -161,6 +184,7 @@ import {
   getErrorMessage,
   getStore,
   loadToken,
+  resolveArchives,
 } from '@/api/Client';
 
 const INDEX_POLL_INTERVAL = 5000;
@@ -204,6 +228,12 @@ export default class FileBrowser extends Vue {
 
   indexStatuses: Record<string, IndexStatus> = {};
 
+  archiveStatuses: Record<string, IndexStatus> = {};
+
+  actionErrors: Record<string, string> = {};
+
+  resolvingArchives: Record<string, boolean> = {};
+
   token: Token | null = null;
 
   loaded = false;
@@ -237,6 +267,10 @@ export default class FileBrowser extends Vue {
     deleteBucketModal: '',
     indexPending: '',
     indexFailed: '',
+    archivesPending: '',
+    archivesFailed: '',
+    resolveArchives: '',
+    resolveArchivesError: '',
     noStores: '',
     cancel: '',
   };
@@ -289,13 +323,16 @@ export default class FileBrowser extends Vue {
     const responses = await Promise.all(derivates
       .map((derivate) => getStore(this.baseUrl, this.objectId, derivate.id, this.authToken)));
     const indexStatuses: Record<string, IndexStatus> = {};
+    const archiveStatuses: Record<string, IndexStatus> = {};
     await Promise.all(responses.map(async (response, i) => {
       if (response.ok) {
         const store: StoreInfo = await response.json();
         indexStatuses[derivates[i].id] = store.indexStatus;
+        archiveStatuses[derivates[i].id] = store.archiveIndexStatus;
       }
     }));
     this.indexStatuses = indexStatuses;
+    this.archiveStatuses = archiveStatuses;
     this.storeDerivates = derivates.filter((derivate, i) => responses[i].status !== 404);
     this.current = this.storeDerivates.length > 0 ? this.storeDerivates[0] : null;
     this.injectCreateAction();
@@ -312,8 +349,7 @@ export default class FileBrowser extends Vue {
   }
 
   schedulePoll(): void {
-    const pending = Object.keys(this.indexStatuses)
-      .filter((id) => this.indexStatuses[id] === IndexStatus.PENDING);
+    const pending = Object.keys(this.indexStatuses).filter((id) => this.isPending(id));
     if (this.destroyed || pending.length === 0) {
       return;
     }
@@ -340,13 +376,56 @@ export default class FileBrowser extends Vue {
         failed = true;
       } else {
         const store: StoreInfo = await response.json();
-        if (store.indexStatus !== IndexStatus.PENDING) {
-          this.$set(this.indexStatuses, pending[i], store.indexStatus);
+        const changed = store.indexStatus !== this.indexStatuses[pending[i]]
+          || store.archiveIndexStatus !== this.archiveStatuses[pending[i]];
+        this.$set(this.indexStatuses, pending[i], store.indexStatus);
+        this.$set(this.archiveStatuses, pending[i], store.archiveIndexStatus);
+        if (changed) {
           this.$set(this.reloadKeys, pending[i], (this.reloadKeys[pending[i]] ?? 0) + 1);
         }
       }
     }));
     this.pollFailures = failed ? this.pollFailures + 1 : 0;
+  }
+
+  isPending(id: string): boolean {
+    return this.indexStatuses[id] === IndexStatus.PENDING
+      || this.archiveStatuses[id] === IndexStatus.PENDING;
+  }
+
+  isArchivesPending(id: string): boolean {
+    return this.indexStatuses[id] === IndexStatus.READY
+      && this.archiveStatuses[id] === IndexStatus.PENDING;
+  }
+
+  async startResolveArchives(derivate: StoreDerivate): Promise<void> {
+    if (this.resolvingArchives[derivate.id] === true) {
+      return;
+    }
+    this.$set(this.resolvingArchives, derivate.id, true);
+    this.$delete(this.actionErrors, derivate.id);
+    try {
+      const response = await resolveArchives(
+        this.baseUrl,
+        this.objectId,
+        derivate.id,
+        this.authToken,
+      );
+      if (!response.ok) {
+        this.$set(this.actionErrors, derivate.id, await getErrorMessage(response));
+        return;
+      }
+    } catch (e) {
+      this.$set(this.actionErrors, derivate.id, String(e));
+      return;
+    } finally {
+      this.$delete(this.resolvingArchives, derivate.id);
+    }
+    const wasPolling = Object.keys(this.indexStatuses).some((id) => this.isPending(id));
+    this.$set(this.archiveStatuses, derivate.id, IndexStatus.PENDING);
+    if (!wasPolling) {
+      this.schedulePoll();
+    }
   }
 
   reload(): void {
