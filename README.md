@@ -207,6 +207,8 @@ Its status is returned as `archiveIndexStatus` like the `indexStatus`.
 The entries of the archives are replaced when the job has finished.
 Users who can manage the store can start the job again with `archives`, e.g. after `MCR.ExternalStore.Service.ResolveArchives.MaxFileSize` has been changed.
 While the archives are resolved, the settings cannot be replaced and the job cannot be started again.
+If the job has been started twice anyway, the newer job is skipped.
+An archive that cannot be read and an entry whose path exists already are skipped with a warning in the log, the other archives are resolved nevertheless.
 
 The settings are read and written in the same form, which is described per store type by
 `MCR.ExternalStore.<type>.Settings.Class`. Unknown settings are rejected with `400`.

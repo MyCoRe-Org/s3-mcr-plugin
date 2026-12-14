@@ -24,6 +24,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 import org.mycore.datamodel.metadata.MCRObjectID;
 import org.mycore.externalstore.exception.MCRExternalStoreFileNameCollisionException;
 import org.mycore.externalstore.exception.MCRExternalStoreNoSuchFileException;
@@ -39,6 +42,8 @@ import org.mycore.externalstore.util.MCRExternalStoreUtils;
  * Implements {@link MCRExternalStoreInfoIndex} using db as backend.
  */
 public class MCRExternalStoreDbStoreInfoIndex implements MCRExternalStoreInfoIndex {
+
+    private static final Logger LOGGER = LogManager.getLogger();
 
     private final MCRExternalStoreInfoRepository storeInfoRepository = new MCRExternalStoreInfoRepositoryImpl();
 
@@ -68,26 +73,27 @@ public class MCRExternalStoreDbStoreInfoIndex implements MCRExternalStoreInfoInd
         storeInfoRepository.findFileInfosByFlag(storeInfoData, FileFlag.ARCHIVE.name())
             .forEach(f -> f.getFlags().remove(FileFlag.ARCHIVE.name()));
         final Set<String> paths = new HashSet<>(storeInfoRepository.findFilePaths(derivateId));
-        final List<MCRExternalStoreFileInfoData> archives = new ArrayList<>();
-        for (MCRExternalStoreArchiveInfo archiveInfo : archiveInfos) {
-            archives.add(storeInfoRepository.findFileInfo(derivateId,
-                MCRExternalStoreUtils.getFileName(archiveInfo.path()),
-                MCRExternalStoreUtils.getParentPath(archiveInfo.path()))
-                .orElseThrow(() -> new MCRExternalStoreNoSuchFileException(
-                    "Archive " + archiveInfo.path() + " is not indexed")));
-        }
         final List<MCRExternalStoreFileInfoData> entries = new ArrayList<>();
         for (MCRExternalStoreArchiveInfo archiveInfo : archiveInfos) {
+            final String archivePath = archiveInfo.path();
+            final Optional<MCRExternalStoreFileInfoData> archive = storeInfoRepository.findFileInfo(derivateId,
+                MCRExternalStoreUtils.getFileName(archivePath), MCRExternalStoreUtils.getParentPath(archivePath));
+            if (archive.isEmpty()) {
+                LOGGER.warn("Skipping archive {} of {}, it is not indexed", archivePath, derivateId);
+                continue;
+            }
+            archive.get().getFlags().add(FileFlag.ARCHIVE.name());
             for (MCRExternalStoreFileInfo fileInfo : archiveInfo.fileInfos()) {
-                if (!paths.add(fileInfo.getAbsolutePath())) {
-                    throw new MCRExternalStoreFileNameCollisionException();
+                final String entryPath = fileInfo.getAbsolutePath();
+                if (!paths.add(entryPath)) {
+                    LOGGER.warn("Skipping archive entry {} of {}, the path exists already", entryPath, derivateId);
+                    continue;
                 }
                 final MCRExternalStoreFileInfoData entry = MCRExternalStoreDbMapper.toData(fileInfo);
                 entry.getFlags().add(FileFlag.ARCHIVE_ENTRY.name());
                 entries.add(entry);
             }
         }
-        archives.forEach(a -> a.getFlags().add(FileFlag.ARCHIVE.name()));
         storeInfoRepository.insertFileInfos(storeInfoData, entries);
     }
 

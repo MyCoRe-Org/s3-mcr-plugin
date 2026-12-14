@@ -95,13 +95,12 @@ public interface MCRExternalStoreInfoIndex {
     long countFileInfos(MCRObjectID derivateId, String path);
 
     /**
-     * Replaces the entries of all archives of a store. Entries from earlier archive infos are removed.
+     * Replaces the entries of all archives of a store. Entries from earlier archive infos are removed. An archive
+     * which is not indexed and an entry whose path exists already are skipped, so that a single broken archive does
+     * not prevent the others.
      *
      * @param derivateId derivate id
      * @param archiveInfos archive infos
-     * @throws org.mycore.externalstore.exception.MCRExternalStoreNoSuchFileException if an archive is not indexed
-     * @throws org.mycore.externalstore.exception.MCRExternalStoreFileNameCollisionException if an entry collides
-     * with another file
      */
     void replaceArchiveInfos(MCRObjectID derivateId, List<MCRExternalStoreArchiveInfo> archiveInfos);
 

@@ -222,6 +222,22 @@ describe('App', () => {
       wrapper.destroy();
     });
 
+    it('sends one request when resolving the archives is clicked twice', async () => {
+      getStoreMock.mockResolvedValue(status('READY'));
+      let respond: (response: Response) => void = () => undefined;
+      (resolveArchives as jest.Mock).mockReset().mockReturnValueOnce(new Promise((resolve) => {
+        respond = resolve;
+      }));
+      const wrapper = await mountPolling(true);
+      await resolveItem(wrapper).find('a').trigger('click');
+      expect(resolveItem(wrapper).find('a').classes()).toContain('disabled');
+      await resolveItem(wrapper).find('a').trigger('click');
+      respond(fakeResponse({}, 202));
+      await settle();
+      expect(resolveArchives).toHaveBeenCalledTimes(1);
+      wrapper.destroy();
+    });
+
     it('disables resolving the archives while they are pending', async () => {
       getStoreMock.mockResolvedValue(status('READY', 'PENDING'));
       const wrapper = await mountPolling(true);

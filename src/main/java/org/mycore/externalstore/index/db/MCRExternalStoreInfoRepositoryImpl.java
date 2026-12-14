@@ -83,7 +83,14 @@ public class MCRExternalStoreInfoRepositoryImpl extends MCRExternalStoreInfoRepo
 
     @Override
     public void cleanByDerivateId(MCRObjectID derivateId) {
-        findByDerivateId(derivateId).ifPresent(this::delete);
+        findByDerivateId(derivateId).ifPresent(storeInfo -> {
+            final EntityManager entityManager = getEntityManager();
+            entityManager.createNamedQuery("MCRExternalStoreInfo.deleteFileInfosByStoreInfo")
+                .setParameter("storeInfo", storeInfo).executeUpdate();
+            entityManager.createNamedQuery("MCRExternalStoreInfo.deleteById")
+                .setParameter("id", storeInfo.getId()).executeUpdate();
+            entityManager.detach(storeInfo);
+        });
     }
 
     @Override
@@ -138,7 +145,7 @@ public class MCRExternalStoreInfoRepositoryImpl extends MCRExternalStoreInfoRepo
 
     @Override
     public List<MCRExternalStoreFileInfoData> findFileInfosByFlag(MCRExternalStoreInfoData storeInfo, String flag) {
-        return getEntityManager().createNamedQuery("MCRExternalStoreInfo.findFileInfosByDerivateIdAndFlag",
+        return getEntityManager().createNamedQuery("MCRExternalStoreInfo.findFileInfosByStoreInfoAndFlag",
             MCRExternalStoreFileInfoData.class).setParameter("storeInfo", storeInfo).setParameter("flag", flag)
             .getResultList();
     }

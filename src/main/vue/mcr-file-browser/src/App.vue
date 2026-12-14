@@ -56,7 +56,7 @@
                 </b-dropdown-item>
                 <b-dropdown-item
                   v-if="derivate.canManage"
-                  :disabled="isPending(derivate.id)"
+                  :disabled="isPending(derivate.id) || resolvingArchives[derivate.id] === true"
                   v-on:click="startResolveArchives(derivate)">
                   {{ i18n.resolveArchives }}
                 </b-dropdown-item>
@@ -232,6 +232,8 @@ export default class FileBrowser extends Vue {
 
   actionErrors: Record<string, string> = {};
 
+  resolvingArchives: Record<string, boolean> = {};
+
   token: Token | null = null;
 
   loaded = false;
@@ -397,6 +399,10 @@ export default class FileBrowser extends Vue {
   }
 
   async startResolveArchives(derivate: StoreDerivate): Promise<void> {
+    if (this.resolvingArchives[derivate.id] === true) {
+      return;
+    }
+    this.$set(this.resolvingArchives, derivate.id, true);
     this.$delete(this.actionErrors, derivate.id);
     try {
       const response = await resolveArchives(
@@ -412,6 +418,8 @@ export default class FileBrowser extends Vue {
     } catch (e) {
       this.$set(this.actionErrors, derivate.id, String(e));
       return;
+    } finally {
+      this.$delete(this.resolvingArchives, derivate.id);
     }
     const wasPolling = Object.keys(this.indexStatuses).some((id) => this.isPending(id));
     this.$set(this.archiveStatuses, derivate.id, IndexStatus.PENDING);

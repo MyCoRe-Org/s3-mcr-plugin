@@ -57,16 +57,20 @@ import jakarta.persistence.Table;
         query = "SELECT count(i) FROM MCRExternalStoreFileInfoData i, MCRExternalStoreInfoData s "
             + "where i.storeInfo = s and s.derivateId = :derivateId and i.parentPath = :parentPath"),
     @NamedQuery(name = "MCRExternalStoreInfo.findFileInfosByIds",
-        query = "SELECT DISTINCT i FROM MCRExternalStoreFileInfoData i LEFT JOIN FETCH i.flags where i.id in :ids"),
+        query = "SELECT i FROM MCRExternalStoreFileInfoData i LEFT JOIN FETCH i.flags where i.id in :ids"),
     @NamedQuery(name = "MCRExternalStoreInfo.findFilePathsByDerivateId",
         query = "SELECT i.parentPath, i.name FROM MCRExternalStoreFileInfoData i, MCRExternalStoreInfoData s "
             + "where i.storeInfo = s and s.derivateId = :derivateId"),
-    @NamedQuery(name = "MCRExternalStoreInfo.findFileInfosByDerivateIdAndFlag",
-        query = "SELECT DISTINCT i FROM MCRExternalStoreFileInfoData i LEFT JOIN FETCH i.flags "
+    @NamedQuery(name = "MCRExternalStoreInfo.findFileInfosByStoreInfoAndFlag",
+        query = "SELECT i FROM MCRExternalStoreFileInfoData i LEFT JOIN FETCH i.flags "
             + "where i.storeInfo = :storeInfo and :flag member of i.flags"),
     @NamedQuery(name = "MCRExternalStoreInfo.findFileInfoIdsByStoreInfoAndFlag",
         query = "SELECT i.id FROM MCRExternalStoreFileInfoData i "
             + "where i.storeInfo = :storeInfo and :flag member of i.flags"),
+    @NamedQuery(name = "MCRExternalStoreInfo.deleteFileInfosByStoreInfo",
+        query = "DELETE FROM MCRExternalStoreFileInfoData i where i.storeInfo = :storeInfo"),
+    @NamedQuery(name = "MCRExternalStoreInfo.deleteById",
+        query = "DELETE FROM MCRExternalStoreInfoData s where s.id = :id"),
     @NamedQuery(name = "MCRExternalStoreInfo.deleteFileInfosByIds",
         query = "DELETE FROM MCRExternalStoreFileInfoData i where i.id in :ids"),
     @NamedQuery(name = "MCRExternalStoreInfo.findFileInfoByDerivateIdAndPath",

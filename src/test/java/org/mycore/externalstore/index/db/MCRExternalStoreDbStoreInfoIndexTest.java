@@ -20,7 +20,6 @@ package org.mycore.externalstore.index.db;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.util.EnumSet;
@@ -32,8 +31,6 @@ import java.util.Set;
 import org.junit.Test;
 import org.mycore.common.MCRJPATestCase;
 import org.mycore.datamodel.metadata.MCRObjectID;
-import org.mycore.externalstore.exception.MCRExternalStoreFileNameCollisionException;
-import org.mycore.externalstore.exception.MCRExternalStoreNoSuchFileException;
 import org.mycore.externalstore.index.db.model.MCRExternalStoreFileInfoData;
 import org.mycore.externalstore.index.db.model.MCRExternalStoreInfoData;
 import org.mycore.externalstore.model.MCRExternalStoreArchiveInfo;
@@ -117,21 +114,29 @@ public class MCRExternalStoreDbStoreInfoIndexTest extends MCRJPATestCase {
     }
 
     @Test
-    public void testReplaceArchiveInfos_collision() {
+    public void testReplaceArchiveInfos_skipsCollision() {
         final MCRObjectID derivateId = MCRObjectID.getInstance("mcr_test_00000001");
         storeInfoRepository.insert(createTestInfoData(derivateId));
         this.startNewTransaction();
-        assertThrows(MCRExternalStoreFileNameCollisionException.class, () -> storeIndex.replaceArchiveInfos(
-            derivateId, List.of(new MCRExternalStoreArchiveInfo("foo", List.of(entry("test.txt", "foo"))))));
+        storeIndex.replaceArchiveInfos(derivateId, List.of(new MCRExternalStoreArchiveInfo("foo",
+            List.of(entry("test.txt", "foo"), entry("other.txt", "foo")))));
+        this.startNewTransaction();
+        assertEquals(Set.of(), storeIndex.findFileInfo(derivateId, "foo/test.txt").get().flags());
+        assertEquals(List.of("other.txt", "test.txt"), storeIndex.listFileInfos(derivateId, "foo").stream()
+            .map(MCRExternalStoreFileInfo::name).toList());
     }
 
     @Test
-    public void testReplaceArchiveInfos_archiveNotIndexed() {
+    public void testReplaceArchiveInfos_skipsArchiveNotIndexed() {
         final MCRObjectID derivateId = MCRObjectID.getInstance("mcr_test_00000001");
         storeInfoRepository.insert(createTestInfoData(derivateId));
         this.startNewTransaction();
-        assertThrows(MCRExternalStoreNoSuchFileException.class, () -> storeIndex.replaceArchiveInfos(derivateId,
-            List.of(new MCRExternalStoreArchiveInfo("other.zip", List.of(entry("a.txt", "other.zip"))))));
+        storeIndex.replaceArchiveInfos(derivateId, List.of(
+            new MCRExternalStoreArchiveInfo("other.zip", List.of(entry("a.txt", "other.zip"))),
+            new MCRExternalStoreArchiveInfo("bar.zip", List.of(entry("b.txt", "bar.zip")))));
+        this.startNewTransaction();
+        assertEquals(0, storeIndex.countFileInfos(derivateId, "other.zip"));
+        assertEquals(1, storeIndex.countFileInfos(derivateId, "bar.zip"));
     }
 
     @Test
@@ -175,6 +180,28 @@ public class MCRExternalStoreDbStoreInfoIndexTest extends MCRJPATestCase {
         storeIndex.deleteFileInfos(derivateIdOne);
         assertTrue(storeInfoRepository.findByDerivateId(derivateIdOne).isEmpty());
         assertTrue(storeInfoRepository.findByDerivateId(derivateIdTwo).isPresent());
+    }
+
+    @Test
+    public void testDeleteFileInfos_withArchiveEntries() {
+        final MCRObjectID derivateId = MCRObjectID.getInstance("mcr_test_00000001");
+        final MCRObjectID otherId = MCRObjectID.getInstance("mcr_test_00000002");
+        storeInfoRepository.insert(createTestInfoData(derivateId));
+        storeInfoRepository.insert(createTestInfoData(otherId));
+        this.startNewTransaction();
+        storeIndex.replaceArchiveInfos(derivateId, List.of(new MCRExternalStoreArchiveInfo("bar.zip",
+            List.of(entry("a.txt", "bar.zip")))));
+        storeIndex.replaceArchiveInfos(otherId, List.of(new MCRExternalStoreArchiveInfo("bar.zip",
+            List.of(entry("a.txt", "bar.zip")))));
+        this.startNewTransaction();
+        storeIndex.deleteFileInfos(derivateId);
+        this.startNewTransaction();
+        assertTrue(storeInfoRepository.findByDerivateId(derivateId).isEmpty());
+        assertEquals(0, storeIndex.countFileInfos(derivateId, ""));
+        assertEquals(Set.of(FileFlag.ARCHIVE_ENTRY), storeIndex.findFileInfo(otherId, "bar.zip/a.txt").get().flags());
+        storeIndex.addFileInfos(derivateId, List.of(new MCRExternalStoreFileInfo.Builder("new.txt", "").build()));
+        this.startNewTransaction();
+        assertEquals(1, storeIndex.countFileInfos(derivateId, ""));
     }
 
     @Test

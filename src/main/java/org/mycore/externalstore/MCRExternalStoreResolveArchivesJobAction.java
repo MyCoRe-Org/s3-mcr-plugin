@@ -17,6 +17,7 @@
  */
 package org.mycore.externalstore;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 
@@ -26,9 +27,14 @@ import org.mycore.datamodel.metadata.MCRMetadataManager;
 import org.mycore.datamodel.metadata.MCRObjectID;
 import org.mycore.services.queuedjob.MCRJob;
 import org.mycore.services.queuedjob.MCRJobAction;
+import org.mycore.services.queuedjob.MCRJobQueueManager;
+import org.mycore.services.queuedjob.MCRJobStatus;
 
 /**
  * A {@link MCRJobAction} which resolves the archives of a store and adds their entries to the index.
+ * <p>
+ * If an older job of the same store is waiting or running, the job is skipped. Otherwise, two jobs running at the
+ * same time could both add the entries.
  */
 public class MCRExternalStoreResolveArchivesJobAction extends MCRJobAction {
 
@@ -84,12 +90,22 @@ public class MCRExternalStoreResolveArchivesJobAction extends MCRJobAction {
             LOGGER.info("Skipping archives of external store {}, it has been deleted", derivateId);
             return;
         }
+        if (hasOlderPendingJob(derivateId)) {
+            LOGGER.info("Skipping archives of external store {}, an older job resolves them", derivateId);
+            return;
+        }
         try {
             MCRExternalStoreService.resolveArchives(derivateId);
         } catch (Exception e) {
             LOGGER.error("There was an error while resolving the archives of external store {}", derivateId);
             throw new ExecutionException(e);
         }
+    }
+
+    private boolean hasOlderPendingJob(MCRObjectID derivateId) {
+        return MCRJobQueueManager.getInstance().getJobDAO().getJobs(MCRExternalStoreResolveArchivesJobAction.class,
+            getParameters(derivateId), List.of(MCRJobStatus.NEW, MCRJobStatus.PROCESSING), null, null).stream()
+            .anyMatch(j -> j.getId() < job.getId());
     }
 
     @Override
