@@ -64,5 +64,8 @@ A proxy with download token, e.g. nginx with `auth_request`, has to:
   the host of the application, `Content-Security-Policy: sandbox; default-src 'none'` and
   `X-Content-Type-Options: nosniff`
 - hide the error responses, cookies and `x-amz-*` headers of the store, so the bucket and the keys are not shown
-- not log the token; it can send an id of the request in `X-Request-Id`, which the resolve servlet logs for rejected
-  and failed requests
+- not log the token in its access log; it can send an id of the request in `X-Request-Id`, which the resolve servlet
+  logs for rejected and failed requests
+
+The plugin provides such a proxy as nginx image with Docker Compose in
+[docker/download-proxy](../docker/download-proxy/README.md).
