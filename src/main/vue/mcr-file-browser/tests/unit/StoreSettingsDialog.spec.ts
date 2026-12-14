@@ -36,12 +36,14 @@ const STORE_URL = 'https://example.org/api/v2/objects/mir_mods_00000001/derivate
 
 const fetchMock = jest.fn();
 
-const respond = (indexStatus = 'READY') => (url: string, init?: RequestInit) => {
+const respond = (indexStatus = 'READY', archiveIndexStatus = 'READY') => (url: string, init?: RequestInit) => {
   if (init?.method === 'PUT') {
     return Promise.resolve(fakeResponse(null, 204));
   }
   if (url === STORE_URL) {
-    return Promise.resolve(fakeResponse({ type: 's3', indexStatus, downloadProxy: null }));
+    return Promise.resolve(fakeResponse({
+      type: 's3', indexStatus, archiveIndexStatus, downloadProxy: null,
+    }));
   }
   if (url === `${STORE_URL}/settings`) {
     return Promise.resolve(fakeResponse({
@@ -53,6 +55,7 @@ const respond = (indexStatus = 'READY') => (url: string, init?: RequestInit) => 
 
 const mountDialog = async () => {
   const wrapper = mount(StoreSettingsDialog, {
+    attachTo: document.body,
     propsData: {
       modalId: 'settings',
       baseUrl: 'https://example.org/',
@@ -87,6 +90,16 @@ describe('StoreSettingsDialog', () => {
     fetchMock.mockImplementation(respond('PENDING'));
     const vm = (await mountDialog()).vm as unknown as Dialog;
     expect(vm.canEditSettings).toBe(false);
+  });
+
+  it('does not allow editing while the archives are pending', async () => {
+    fetchMock.mockImplementation(respond('READY', 'PENDING'));
+    const wrapper = await mountDialog();
+    const vm = wrapper.vm as unknown as Dialog;
+    expect(vm.canEditSettings).toBe(false);
+    await wrapper.setProps({ archiveIndexStatus: 'READY' });
+    expect(vm.canEditSettings).toBe(true);
+    expect(wrapper.find('.mcr-store-archive-index-status').exists()).toBe(false);
   });
 
   it('prefills the form and requires the secret key again', async () => {
@@ -148,5 +161,20 @@ describe('StoreSettingsDialog', () => {
     expect(wrapper.text()).toContain('S3');
     expect(wrapper.text()).toContain('AKIA••••3F2Q');
     expect(wrapper.text()).not.toContain('AKIAEXAMPLE3F2Q');
+  });
+
+  it('shows the status of the file list next to the title', async () => {
+    const wrapper = await mountDialog();
+    expect(wrapper.find('.mcr-store-index-status').classes()).toContain('badge-success');
+    expect(wrapper.find('.mcr-store-archive-index-status').exists()).toBe(false);
+  });
+
+  it.each([
+    ['PENDING', 'badge-info'],
+    ['FAILED', 'badge-warning'],
+  ])('shows the archive status %s', async (archiveIndexStatus, badgeClass) => {
+    fetchMock.mockImplementation(respond('READY', archiveIndexStatus));
+    const wrapper = await mountDialog();
+    expect(wrapper.find('.mcr-store-archive-index-status').classes()).toContain(badgeClass);
   });
 });

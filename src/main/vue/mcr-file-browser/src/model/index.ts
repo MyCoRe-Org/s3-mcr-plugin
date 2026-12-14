@@ -49,6 +49,7 @@ export type StoreInfo = {
   type: string;
   indexStatus: IndexStatus;
   archiveIndexStatus: IndexStatus;
+  resolveArchivesEnabled: boolean;
   downloadProxy: string | null;
 };
 

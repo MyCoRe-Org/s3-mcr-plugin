@@ -49,7 +49,10 @@
         <b-spinner small :label="i18n.loading"></b-spinner>
       </div>
       <template v-else-if="command !== null">
-        <ul class="nav nav-tabs mb-2" role="tablist">
+        <ul
+          class="nav nav-tabs mb-2"
+          :class="{ 'nav-fill flex-nowrap': compact }"
+          role="tablist">
           <li v-for="shell in commandShells" :key="shell.id" class="nav-item">
             <a
               href="#"
@@ -62,22 +65,46 @@
             </a>
           </li>
         </ul>
-        <label :for="`mcr-fb-${derivateId}-command`">{{ i18n.command }}</label>
-        <div class="input-group">
-          <input
-            :id="`mcr-fb-${derivateId}-command`"
-            class="form-control text-monospace"
-            type="text"
-            readonly
-            :value="command"
-            v-on:focus="$event.target.select()">
-          <div class="input-group-append">
-            <button class="btn btn-outline-secondary" type="button" v-on:click="copyCommand">
+        <template v-if="compact">
+          <div class="d-flex align-items-end justify-content-between mb-2">
+            <label class="mb-0" :for="`mcr-fb-${derivateId}-command`">{{ i18n.command }}</label>
+            <button
+              class="btn btn-outline-secondary btn-sm mcr-fb-command-copy"
+              type="button"
+              v-on:click="copyCommand">
               <i class="fas" :class="commandCopied ? 'fa-check' : 'fa-copy'" aria-hidden="true" />
               {{ commandCopied ? i18n.commandCopied : i18n.commandCopy }}
             </button>
           </div>
-        </div>
+          <textarea
+            :id="`mcr-fb-${derivateId}-command`"
+            class="form-control text-monospace mcr-fb-command"
+            rows="3"
+            readonly
+            :value="command"
+            v-on:focus="$event.target.select()" />
+        </template>
+        <template v-else>
+          <label :for="`mcr-fb-${derivateId}-command`">{{ i18n.command }}</label>
+          <div class="input-group">
+            <input
+              :id="`mcr-fb-${derivateId}-command`"
+              class="form-control text-monospace"
+              type="text"
+              readonly
+              :value="command"
+              v-on:focus="$event.target.select()">
+            <div class="input-group-append">
+              <button
+                class="btn btn-outline-secondary mcr-fb-command-copy"
+                type="button"
+                v-on:click="copyCommand">
+                <i class="fas" :class="commandCopied ? 'fa-check' : 'fa-copy'" aria-hidden="true" />
+                {{ commandCopied ? i18n.commandCopied : i18n.commandCopy }}
+              </button>
+            </div>
+          </div>
+        </template>
         <small v-if="commandShell === 'powershell'" class="form-text text-muted">
           {{ i18n.commandPowerShellHint }}
         </small>
@@ -138,6 +165,8 @@ const COMMAND_SHELLS: { id: CommandShell, label: string, icon: string }[] = [
 ];
 
 const isWindows = () => /windows/i.test(navigator.userAgent);
+
+const COMPACT_QUERY = '(max-width: 575.98px)';
 
 const copyToClipboard = async (text: string): Promise<boolean> => {
   if (!navigator.clipboard) {
@@ -212,6 +241,10 @@ export default class FileBrowserDerivate extends Vue {
 
   commandError: string | null = null;
 
+  compact = false;
+
+  compactQuery: MediaQueryList | null = null;
+
   i18n: Record<string, string> = {
     loading: '',
     root: '',
@@ -278,8 +311,19 @@ export default class FileBrowserDerivate extends Vue {
   }
 
   async created(): Promise<void> {
+    this.compactQuery = window.matchMedia?.(COMPACT_QUERY) ?? null;
+    this.compactQuery?.addEventListener('change', this.onCompactChange);
+    this.compact = this.compactQuery?.matches ?? false;
     await I18n.loadToObject(this.i18n);
     this.onDirectoryChange();
+  }
+
+  beforeDestroy(): void {
+    this.compactQuery?.removeEventListener('change', this.onCompactChange);
+  }
+
+  onCompactChange(event: MediaQueryListEvent): void {
+    this.compact = event.matches;
   }
 
   @Watch('objectId')
@@ -427,3 +471,10 @@ export default class FileBrowserDerivate extends Vue {
   }
 }
 </script>
+
+<style>
+.mcr-fb-command {
+  resize: none;
+  word-break: break-all;
+}
+</style>

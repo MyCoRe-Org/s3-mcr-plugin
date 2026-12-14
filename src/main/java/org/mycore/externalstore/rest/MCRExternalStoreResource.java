@@ -113,7 +113,8 @@ public class MCRExternalStoreResource {
         final MCRExternalStore store = loadStore();
         final String downloadProxy = canManageStore() ? store.getDownloadProxy() : null;
         return new MCRStoreDto(store.getStoreType(), MCRExternalStoreService.getIndexStatus(derivateId),
-            MCRExternalStoreService.getArchiveIndexStatus(derivateId), downloadProxy);
+            MCRExternalStoreService.getArchiveIndexStatus(derivateId),
+            MCRExternalStoreService.isResolveArchivesEnabled(), downloadProxy);
     }
 
     /**

@@ -120,7 +120,13 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
     public void testCreateStore() {
         final MCRStoreDto store = createResource(derivateId).getStore();
         assertEquals(new MCRStoreDto(STORE_TYPE, MCRExternalStoreIndexStatus.PENDING, MCRExternalStoreIndexStatus.READY,
-            null), store);
+            true, null), store);
+    }
+
+    @Test
+    public void testGetStore_resolveArchivesDisabled() {
+        MCRConfiguration2.set("MCR.ExternalStore.Service.ResolveArchives.MaxFileSize", "0");
+        assertFalse(createResource(derivateId).getStore().resolveArchivesEnabled());
     }
 
     @Test
