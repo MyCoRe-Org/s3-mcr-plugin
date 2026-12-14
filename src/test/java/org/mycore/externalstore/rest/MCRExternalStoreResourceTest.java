@@ -119,7 +119,8 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
     @Test
     public void testCreateStore() {
         final MCRStoreDto store = createResource(derivateId).getStore();
-        assertEquals(new MCRStoreDto(STORE_TYPE, MCRExternalStoreIndexStatus.PENDING, null), store);
+        assertEquals(new MCRStoreDto(STORE_TYPE, MCRExternalStoreIndexStatus.PENDING, MCRExternalStoreIndexStatus.READY,
+            null), store);
     }
 
     @Test
@@ -178,6 +179,7 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
         assertStatus(403, () -> createResource(derivateId)
             .updateDownloadProxy(new MCRDownloadProxyDto(MCRExternalStoreDownloadProxies.INTERNAL)));
         assertStatus(403, () -> new MCRExternalStoreDownloadProxiesResource().listDownloadProxies());
+        assertStatus(403, () -> createResource(derivateId).resolveArchives());
         addFiles(derivateId);
         assertEquals(200, createResource(derivateId).getContents("", 0, Integer.MAX_VALUE).getStatus());
     }
@@ -435,6 +437,29 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
         assertEquals(200, response.getStatus());
         assertEquals("2", response.getHeaderString("X-Total-Count"));
         assertEquals(1, getFileInfos(response).size());
+    }
+
+    @Test
+    public void testGetContents_page() {
+        addFiles(derivateId);
+        final Response response = createResource(objectId, derivateId, MediaType.WILDCARD_TYPE)
+            .getContents("", 1, 1);
+        assertEquals("2", response.getHeaderString("X-Total-Count"));
+        assertEquals(List.of("dir"), getFileInfos(response).stream().map(MCRExternalStoreFileInfoDto::name).toList());
+    }
+
+    @Test
+    public void testResolveArchives() {
+        setJobStatus(MCRJobStatus.FINISHED);
+        assertEquals(202, createResource(derivateId).resolveArchives().getStatus());
+        assertEquals(MCRExternalStoreIndexStatus.PENDING, createResource(derivateId).getStore().archiveIndexStatus());
+        assertStatus(409, () -> createResource(derivateId).resolveArchives());
+        assertStatus(409, () -> createResource(derivateId).updateStoreSettings(json(getSettings())));
+    }
+
+    @Test
+    public void testResolveArchives_storePending() {
+        assertStatus(409, () -> createResource(derivateId).resolveArchives());
     }
 
     @Test

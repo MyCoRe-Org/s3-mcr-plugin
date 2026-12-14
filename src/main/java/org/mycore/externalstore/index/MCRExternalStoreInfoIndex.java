@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.mycore.datamodel.metadata.MCRObjectID;
+import org.mycore.externalstore.model.MCRExternalStoreArchiveInfo;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
 
 /**
@@ -69,7 +70,40 @@ public interface MCRExternalStoreInfoIndex {
      * @param path the path of the directory
      * @return all files
      */
-    List<MCRExternalStoreFileInfo> listFileInfos(MCRObjectID derivateId, String path);
+    default List<MCRExternalStoreFileInfo> listFileInfos(MCRObjectID derivateId, String path) {
+        return listFileInfos(derivateId, path, 0, Integer.MAX_VALUE);
+    }
+
+    /**
+     * Returns a page of the {@link MCRExternalStoreFileInfo} elements of a directory ordered by name.
+     *
+     * @param derivateId the derivate id
+     * @param path the path of the directory
+     * @param offset offset
+     * @param limit limit
+     * @return files of the page
+     */
+    List<MCRExternalStoreFileInfo> listFileInfos(MCRObjectID derivateId, String path, int offset, int limit);
+
+    /**
+     * Returns the number of {@link MCRExternalStoreFileInfo} elements of a directory.
+     *
+     * @param derivateId the derivate id
+     * @param path the path of the directory
+     * @return number of files
+     */
+    long countFileInfos(MCRObjectID derivateId, String path);
+
+    /**
+     * Replaces the entries of all archives of a store. Entries from earlier archive infos are removed.
+     *
+     * @param derivateId derivate id
+     * @param archiveInfos archive infos
+     * @throws org.mycore.externalstore.exception.MCRExternalStoreNoSuchFileException if an archive is not indexed
+     * @throws org.mycore.externalstore.exception.MCRExternalStoreFileNameCollisionException if an entry collides
+     * with another file
+     */
+    void replaceArchiveInfos(MCRObjectID derivateId, List<MCRExternalStoreArchiveInfo> archiveInfos);
 
     /**
      * Clears all info specified by derivate id.

@@ -48,6 +48,7 @@ export enum IndexStatus {
 export type StoreInfo = {
   type: string;
   indexStatus: IndexStatus;
+  archiveIndexStatus: IndexStatus;
   downloadProxy: string | null;
 };
 

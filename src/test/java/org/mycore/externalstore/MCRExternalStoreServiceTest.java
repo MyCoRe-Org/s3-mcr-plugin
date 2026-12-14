@@ -42,6 +42,7 @@ import org.mycore.datamodel.niofs.MCRPath;
 import org.mycore.externalstore.exception.MCRExternalStoreNotExistsException;
 import org.mycore.externalstore.exception.MCRExternalStoreUnavailableException;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
+import org.mycore.externalstore.model.MCRExternalStoreIndexStatus;
 import org.mycore.externalstore.rest.MCRExternalStoreTestProvider;
 import org.mycore.services.queuedjob.MCRJobQueue;
 import org.mycore.services.queuedjob.MCRJobQueueManager;
@@ -212,7 +213,18 @@ public class MCRExternalStoreServiceTest extends MCRStoreTestCase {
     public void testCreateStoreInfo() throws Exception {
         MCRExternalStoreService.createStoreInfo(derivateId);
         assertTrue(Files.exists(getPath(MCRExternalStoreService.FILE_INFOS_FILENAME)));
+        assertFalse(Files.exists(getPath(MCRExternalStoreService.ARCHIVE_INFOS_FILENAME)));
+        assertEquals(MCRExternalStoreIndexStatus.PENDING, MCRExternalStoreService.getArchiveIndexStatus(derivateId));
+        MCRExternalStoreService.resolveArchives(derivateId);
         assertTrue(Files.exists(getPath(MCRExternalStoreService.ARCHIVE_INFOS_FILENAME)));
+    }
+
+    @Test
+    public void testResolveArchivesJob_deletedStore() throws Exception {
+        MCRMetadataManager.deleteMCRDerivate(derivateId);
+        new MCRExternalStoreResolveArchivesJobAction(MCRExternalStoreResolveArchivesJobAction.createJob(derivateId))
+            .execute();
+        assertFalse(MCRMetadataManager.exists(derivateId));
     }
 
     @Test

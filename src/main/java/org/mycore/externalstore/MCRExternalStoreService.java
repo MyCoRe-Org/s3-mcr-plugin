@@ -111,6 +111,9 @@ public final class MCRExternalStoreService {
     private static final MCRJobQueue CREATE_STORE_INFO_QUEUE = MCRJobQueueManager.getInstance()
         .getJobQueue(MCRExternalStoreCreateInfoJobAction.class);
 
+    private static final MCRJobQueue RESOLVE_ARCHIVES_QUEUE = MCRJobQueueManager.getInstance()
+        .getJobQueue(MCRExternalStoreResolveArchivesJobAction.class);
+
     private MCRExternalStoreService() {
     }
 
@@ -339,7 +342,44 @@ public final class MCRExternalStoreService {
     }
 
     /**
-     * Creates and saves info over an {@link MCRExternalStore} to derivate.
+     * Returns the status of the archive entries of a store.
+     * <p>
+     * The status is derived from the jobs which resolve the archives. A store without such jobs is ready.
+     *
+     * @param derivateId derivate id
+     * @return status
+     */
+    public static MCRExternalStoreIndexStatus getArchiveIndexStatus(MCRObjectID derivateId) {
+        final List<MCRJob> jobs = MCRJobQueueManager.getInstance().getJobDAO().getJobs(
+            MCRExternalStoreResolveArchivesJobAction.class,
+            MCRExternalStoreResolveArchivesJobAction.getParameters(derivateId), null, null, null);
+        return MCRExternalStoreCreateInfoJobAction.getIndexStatus(jobs);
+    }
+
+    /**
+     * Returns whether archives are resolved.
+     *
+     * @return true if archives are resolved
+     */
+    public static boolean isResolveArchivesEnabled() {
+        return getResolveArchiveMaxFileSize() > 0;
+    }
+
+    /**
+     * Enqueues a job which resolves the archives of a store.
+     *
+     * @param derivateId derivate id
+     * @throws MCRExternalStoreException if the job could not be added
+     */
+    public static void enqueueResolveArchivesJob(MCRObjectID derivateId) {
+        if (!RESOLVE_ARCHIVES_QUEUE.offer(MCRExternalStoreResolveArchivesJobAction.createJob(derivateId))) {
+            throw new MCRExternalStoreException("Job to resolve the archives of " + derivateId + " was not added");
+        }
+    }
+
+    /**
+     * Creates and saves the file infos of an {@link MCRExternalStore} to derivate. Archives are resolved afterwards by
+     * a job of their own.
      *
      * @param derivateId derivate id
      * @throws IOException if an I/O error occurs
@@ -348,21 +388,35 @@ public final class MCRExternalStoreService {
         final MCRExternalStoreProvider storeProvider = loadStoreProvider(derivateId);
         final List<MCRExternalStoreFileInfo> fileInfos = storeProvider.listFileInfosRecursive("");
         saveFileInfos(derivateId, fileInfos);
-        final long maxFileSize = getResolveArchiveMaxFileSize();
-        if (maxFileSize > 0) {
-            final List<MCRExternalStoreArchiveInfo> archives = new ArrayList<>();
-            fileInfos.stream().filter(f -> !f.isDirectory()).filter(f -> f.size() <= maxFileSize)
-                .filter(f -> MCRExternalStoreArchiveResolverFactory.checkResolvable(f.name())).forEach(f -> {
-                    try {
-                        final MCRExternalStoreArchiveInfo archive = MCRExternalStoreServiceHelper
-                            .createArchive(storeProvider, f);
-                        archives.add(archive);
-                    } catch (MCRExternalStoreException e) {
-                        LOGGER.warn(e);
-                    }
-                });
-            saveArchiveInfos(derivateId, archives);
+        if (isResolveArchivesEnabled()) {
+            enqueueResolveArchivesJob(derivateId);
         }
+    }
+
+    /**
+     * Resolves the archives of an {@link MCRExternalStore} and saves their entries to derivate.
+     *
+     * @param derivateId derivate id
+     * @throws IOException if an I/O error occurs
+     */
+    public static void resolveArchives(MCRObjectID derivateId) throws IOException {
+        final MCRExternalStoreProvider storeProvider = loadStoreProvider(derivateId);
+        final List<MCRExternalStoreFileInfo> fileInfos;
+        try (InputStream inputStream = Files.newInputStream(MCRPath.getPath(derivateId.toString(),
+            FILE_INFOS_FILENAME))) {
+            fileInfos = MCRExternalStoreServiceHelper.getFileInfos(inputStream);
+        }
+        final long maxFileSize = getResolveArchiveMaxFileSize();
+        final List<MCRExternalStoreArchiveInfo> archives = new ArrayList<>();
+        fileInfos.stream().filter(f -> !f.isDirectory()).filter(f -> f.size() <= maxFileSize)
+            .filter(f -> MCRExternalStoreArchiveResolverFactory.checkResolvable(f.name())).forEach(f -> {
+                try {
+                    archives.add(MCRExternalStoreServiceHelper.createArchive(storeProvider, f));
+                } catch (MCRExternalStoreException e) {
+                    LOGGER.warn(e);
+                }
+            });
+        saveArchiveInfos(derivateId, archives);
     }
 
     private static MCRExternalStoreProvider loadStoreProvider(MCRObjectID derivateId) {

@@ -57,12 +57,60 @@ public abstract class MCRExternalStoreInfoRepository extends MCRBaseRepository<M
         String parentPath);
 
     /**
-     * Returns a list of {@link MCRExternalStoreFileInfoData} elements for derivate id and parent path.
+     * Returns a page of the file infos of a directory ordered by name.
      *
      * @param derivateId derivate id
-     * @param parentPath the parent path
-     * @return list of file info elements
+     * @param parentPath path of the directory
+     * @param offset offset
+     * @param limit limit
+     * @return file infos
      */
-    public abstract List<MCRExternalStoreFileInfoData> findFileInfos(MCRObjectID derivateId, String parentPath);
+    public abstract List<MCRExternalStoreFileInfoData> findFileInfos(MCRObjectID derivateId, String parentPath,
+        int offset, int limit);
+
+    /**
+     * Returns the number of file infos of a directory.
+     *
+     * @param derivateId derivate id
+     * @param parentPath path of the directory
+     * @return number of file infos
+     */
+    public abstract long countFileInfos(MCRObjectID derivateId, String parentPath);
+
+    /**
+     * Returns the paths of all file infos of a store.
+     *
+     * @param derivateId derivate id
+     * @return paths
+     */
+    public abstract List<String> findFilePaths(MCRObjectID derivateId);
+
+    /**
+     * Returns all file infos of a store with the flag.
+     *
+     * @param storeInfo store info
+     * @param flag flag
+     * @return file infos
+     */
+    public abstract List<MCRExternalStoreFileInfoData> findFileInfosByFlag(MCRExternalStoreInfoData storeInfo,
+        String flag);
+
+    /**
+     * Deletes all file infos of a store with the flag.
+     *
+     * @param storeInfo store info
+     * @param flag flag
+     */
+    public abstract void deleteFileInfosByFlag(MCRExternalStoreInfoData storeInfo, String flag);
+
+    /**
+     * Inserts file infos into a store. The file infos are written in batches and detached afterwards, so that a large
+     * number of file infos does not slow down the persistence context.
+     *
+     * @param storeInfo store info
+     * @param fileInfos file infos
+     */
+    public abstract void insertFileInfos(MCRExternalStoreInfoData storeInfo,
+        List<MCRExternalStoreFileInfoData> fileInfos);
 
 }
