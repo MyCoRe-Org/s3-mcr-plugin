@@ -27,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.apache.http.Header;
 import org.apache.http.HttpRequest;
@@ -122,8 +123,8 @@ public class MCRExternalStoreProxy extends ProxyServlet {
         }
         final Optional<URL> downloadUrl;
         try {
-            downloadUrl = resolveDownloadUrl(MCRObjectID.getInstance(pathSplit[1]), pathSplit[2],
-                servletRequest.getQueryString());
+            downloadUrl = inSession(() -> MCRExternalStoreProxyResolver.resolveDownloadUrl(
+                MCRObjectID.getInstance(pathSplit[1]), pathSplit[2], servletRequest.getQueryString()));
         } catch (MCRExternalStoreException e) {
             LOGGER.error("Cannot resolve download url of {}", pathInfo, e);
             servletResponse.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
@@ -140,13 +141,13 @@ public class MCRExternalStoreProxy extends ProxyServlet {
         super.service(servletRequest, servletResponse);
     }
 
-    private static Optional<URL> resolveDownloadUrl(MCRObjectID derivateId, String path, String query) {
+    static <T> T inSession(Supplier<T> supplier) {
         MCRSessionMgr.unlock();
         final MCRSession session = MCRSessionMgr.getCurrentSession();
         try {
             MCRTransactionManager.beginTransactions();
             try {
-                return MCRExternalStoreProxyResolver.resolveDownloadUrl(derivateId, path, query);
+                return supplier.get();
             } finally {
                 MCRTransactionManager.rollbackTransactions();
             }
@@ -197,7 +198,7 @@ public class MCRExternalStoreProxy extends ProxyServlet {
             && statusCode != HttpStatus.SC_NOT_MODIFIED;
     }
 
-    private static String getContentDisposition(String pathInfo) {
+    static String getContentDisposition(String pathInfo) {
         final String fileName = pathInfo.substring(pathInfo.lastIndexOf('/') + 1);
         return "attachment; filename*=UTF-8''" + URLEncoder.encode(fileName, StandardCharsets.UTF_8)
             .replace("+", "%20");

@@ -19,11 +19,11 @@
 package org.mycore.externalstore;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
-import java.util.Optional;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -85,27 +85,19 @@ public class MCRExternalStoreEventHandler extends MCREventHandlerBase {
     private void addArchiveInfosToIndex(MCRObjectID derivateId, Path path) {
         LOGGER.debug("Adding archive infos to {}", derivateId);
         List<MCRExternalStoreArchiveInfo> archiveInfos;
-        try {
-            archiveInfos = MCRExternalStoreServiceHelper.getArchiveInfos(Files.newInputStream(path));
+        try (InputStream inputStream = Files.newInputStream(path)) {
+            archiveInfos = MCRExternalStoreServiceHelper.getArchiveInfos(inputStream);
         } catch (IOException | IllegalArgumentException e) {
             throw new MCRExternalStoreException("Error while reading info", e);
         }
-        archiveInfos.forEach(a -> {
-            a.fileInfos().forEach(f -> STORE_INFO_INDEX.addFileInfo(derivateId, f));
-            final Optional<MCRExternalStoreFileInfo> entry = STORE_INFO_INDEX.findFileInfo(derivateId, a.path());
-            if (entry.isEmpty()) {
-                throw new MCRExternalStoreException("Found missmatch");
-            }
-            entry.get().flags().add(MCRExternalStoreFileInfo.FileFlag.ARCHIVE);
-            STORE_INFO_INDEX.updateFileInfo(derivateId, entry.get());
-        });
+        STORE_INFO_INDEX.replaceArchiveInfos(derivateId, archiveInfos);
     }
 
     private void addFileInfosToIndex(MCRObjectID derivateId, Path path) {
         LOGGER.debug("File infos to {}", derivateId);
         List<MCRExternalStoreFileInfo> fileInfos;
-        try {
-            fileInfos = MCRExternalStoreServiceHelper.getFileInfos(Files.newInputStream(path));
+        try (InputStream inputStream = Files.newInputStream(path)) {
+            fileInfos = MCRExternalStoreServiceHelper.getFileInfos(inputStream);
         } catch (IOException | IllegalArgumentException e) {
             throw new MCRExternalStoreException("Error while reading info", e);
         }

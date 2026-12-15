@@ -74,6 +74,9 @@ import jakarta.ws.rs.core.UriInfo;
 
 public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
 
+    private static final String TOKEN_PROXY_PREFIX = "MCR.ExternalStore.DownloadProxy."
+        + MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY + ".";
+
     private static final String DOWNLOAD_TOKEN = "MCR.ExternalStore.ProxyServlet.DownloadToken";
 
     private static final String STORE_TYPE = MCRExternalStoreTestUtils.STORE_TYPE;
@@ -112,14 +115,22 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
     @Test
     public void testListDownloadProxies() {
         assertEquals(List.of(new MCRDownloadProxyDto(MCRExternalStoreDownloadProxies.INTERNAL),
-            new MCRDownloadProxyDto(MCRExternalStoreTestUtils.DOWNLOAD_PROXY)),
+            new MCRDownloadProxyDto(MCRExternalStoreTestUtils.DOWNLOAD_PROXY),
+            new MCRDownloadProxyDto(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY)),
             new MCRExternalStoreDownloadProxiesResource().listDownloadProxies());
     }
 
     @Test
     public void testCreateStore() {
         final MCRStoreDto store = createResource(derivateId).getStore();
-        assertEquals(new MCRStoreDto(STORE_TYPE, MCRExternalStoreIndexStatus.PENDING, null), store);
+        assertEquals(new MCRStoreDto(STORE_TYPE, MCRExternalStoreIndexStatus.PENDING, MCRExternalStoreIndexStatus.READY,
+            true, null), store);
+    }
+
+    @Test
+    public void testGetStore_resolveArchivesDisabled() {
+        MCRConfiguration2.set("MCR.ExternalStore.Service.ResolveArchives.MaxFileSize", "0");
+        assertFalse(createResource(derivateId).getStore().resolveArchivesEnabled());
     }
 
     @Test
@@ -178,6 +189,7 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
         assertStatus(403, () -> createResource(derivateId)
             .updateDownloadProxy(new MCRDownloadProxyDto(MCRExternalStoreDownloadProxies.INTERNAL)));
         assertStatus(403, () -> new MCRExternalStoreDownloadProxiesResource().listDownloadProxies());
+        assertStatus(403, () -> createResource(derivateId).resolveArchives());
         addFiles(derivateId);
         assertEquals(200, createResource(derivateId).getContents("", 0, Integer.MAX_VALUE).getStatus());
     }
@@ -285,6 +297,101 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
         final String token = url.substring(prefix.length());
         assertTrue(MCRExternalStoreDownloadToken.isValid(token, storeId, "dir/file.txt"));
         assertFalse(url.contains(MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY.substring(1)));
+    }
+
+    @Test
+    public void testGetDownloadUrl_tokenDownloadProxy() throws Exception {
+        final MCRObjectID storeId = createStore(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY);
+        addFiles(storeId);
+        final String url = createResource(storeId).getDownloadUrl(FILE_PATH).url();
+        final String prefix = MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY_URL + "/" + storeId
+            + "/dir/file.txt?token=";
+        assertTrue(url.startsWith(prefix));
+        final String token = url.substring(prefix.length());
+        assertTrue(MCRExternalStoreDownloadToken.isValid(token, storeId, "dir/file.txt",
+            MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY));
+        assertFalse(MCRExternalStoreDownloadToken.isValid(token, storeId, "dir/file.txt"));
+        assertFalse(url.contains(MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY.substring(1)));
+    }
+
+    @Test
+    public void testGetDownloadUrl_tokenDownloadProxyOfOtherEndpoint() throws Exception {
+        final MCRObjectID storeId = createStore(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY);
+        addFiles(storeId);
+        MCRConfiguration2.set(TOKEN_PROXY_PREFIX + "Endpoint", "https://download.example.org");
+        assertStatus(503, () -> createResource(storeId).getDownloadUrl(FILE_PATH));
+    }
+
+    @Test
+    public void testGetDownloadUrl_downloadProxyUrlWithTrailingSlash() throws Exception {
+        final MCRObjectID storeId = createStore(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY);
+        addFiles(storeId);
+        MCRConfiguration2.set(TOKEN_PROXY_PREFIX + "Url", MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY_URL + "/");
+        assertTrue(createResource(storeId).getDownloadUrl(FILE_PATH).url()
+            .startsWith(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY_URL + "/" + storeId + "/dir/file.txt?token="));
+    }
+
+    @Test
+    public void testCreateStore_downloadProxyOfOtherEndpoint() {
+        MCRConfiguration2.set(TOKEN_PROXY_PREFIX + "Endpoint", "https://download.example.org");
+        assertStatus(400, () -> createStore(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY));
+    }
+
+    @Test
+    public void testUpdateDownloadProxy_otherEndpoint() {
+        MCRConfiguration2.set(TOKEN_PROXY_PREFIX + "Endpoint", "https://download.example.org");
+        assertStatus(400, () -> createResource(derivateId).updateDownloadProxy(
+            new MCRDownloadProxyDto(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY)));
+        MCRConfiguration2.set(TOKEN_PROXY_PREFIX + "Endpoint", MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY_ENDPOINT);
+        assertEquals(204, createResource(derivateId).updateDownloadProxy(
+            new MCRDownloadProxyDto(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY)).getStatus());
+    }
+
+    @Test
+    public void testUpdateDownloadProxy_brokenSettings() throws Exception {
+        saveSettings(Map.of(MCRExternalStore.DOWNLOAD_PROXY, MCRExternalStoreTestUtils.DOWNLOAD_PROXY));
+        assertEquals(204, createResource(derivateId).updateDownloadProxy(
+            new MCRDownloadProxyDto(MCRExternalStoreDownloadProxies.INTERNAL)).getStatus());
+        assertEquals(204, createResource(derivateId).updateDownloadProxy(new MCRDownloadProxyDto(null)).getStatus());
+        assertStatus(400, () -> createResource(derivateId).updateDownloadProxy(
+            new MCRDownloadProxyDto(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY)));
+    }
+
+    @Test
+    public void testGetDownloadUrl_downloadProxyUrlWithoutTokenKeepsTrailingSlash() throws Exception {
+        final MCRObjectID storeId = createStore(MCRExternalStoreTestUtils.DOWNLOAD_PROXY);
+        addFiles(storeId);
+        MCRConfiguration2.set("MCR.ExternalStore.DownloadProxy." + MCRExternalStoreTestUtils.DOWNLOAD_PROXY + ".Url",
+            MCRExternalStoreTestUtils.DOWNLOAD_PROXY_URL + "/");
+        assertTrue(createResource(storeId).getDownloadUrl(FILE_PATH).url()
+            .startsWith(MCRExternalStoreTestUtils.DOWNLOAD_PROXY_URL + "//"));
+    }
+
+    @Test
+    public void testUpdateStoreSettings_downloadProxyOfOtherEndpoint() throws Exception {
+        saveSettings(Map.of(MCRExternalStoreTestProvider.BUCKET, "bucket", MCRExternalStore.DOWNLOAD_PROXY,
+            MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY));
+        setJobStatus(MCRJobStatus.FINISHED);
+        MCRConfiguration2.set(TOKEN_PROXY_PREFIX + "Endpoint", "https://download.example.org");
+        assertStatus(400, () -> createResource(derivateId)
+            .updateStoreSettings(json(Map.of(MCRExternalStoreTestProvider.BUCKET, "other"))));
+    }
+
+    @Test
+    public void testListDownloadProxies_withoutResolveKey() {
+        MCRConfiguration2.set(TOKEN_PROXY_PREFIX + "ResolveKey", "");
+        assertEquals(List.of(new MCRDownloadProxyDto(MCRExternalStoreDownloadProxies.INTERNAL),
+            new MCRDownloadProxyDto(MCRExternalStoreTestUtils.DOWNLOAD_PROXY)),
+            new MCRExternalStoreDownloadProxiesResource().listDownloadProxies());
+        assertStatus(400, () -> createStore(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY));
+        MCRConfiguration2.set(TOKEN_PROXY_PREFIX + "ResolveKey.Required", "false");
+        assertEquals(201, createObjectResource(objectId).createStore(new MCRCreateStoreDto(STORE_TYPE,
+            json(getSettings()), MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY, null)).getStatus());
+    }
+
+    @Test
+    public void testCreateStore_unboundDownloadProxy() {
+        assertStatus(400, () -> createStore(MCRExternalStoreTestUtils.UNBOUND_DOWNLOAD_PROXY));
     }
 
     @Test
@@ -435,6 +542,29 @@ public class MCRExternalStoreResourceTest extends MCRStoreTestCase {
         assertEquals(200, response.getStatus());
         assertEquals("2", response.getHeaderString("X-Total-Count"));
         assertEquals(1, getFileInfos(response).size());
+    }
+
+    @Test
+    public void testGetContents_page() {
+        addFiles(derivateId);
+        final Response response = createResource(objectId, derivateId, MediaType.WILDCARD_TYPE)
+            .getContents("", 1, 1);
+        assertEquals("2", response.getHeaderString("X-Total-Count"));
+        assertEquals(List.of("dir"), getFileInfos(response).stream().map(MCRExternalStoreFileInfoDto::name).toList());
+    }
+
+    @Test
+    public void testResolveArchives() {
+        setJobStatus(MCRJobStatus.FINISHED);
+        assertEquals(202, createResource(derivateId).resolveArchives().getStatus());
+        assertEquals(MCRExternalStoreIndexStatus.PENDING, createResource(derivateId).getStore().archiveIndexStatus());
+        assertStatus(409, () -> createResource(derivateId).resolveArchives());
+        assertStatus(409, () -> createResource(derivateId).updateStoreSettings(json(getSettings())));
+    }
+
+    @Test
+    public void testResolveArchives_storePending() {
+        assertStatus(409, () -> createResource(derivateId).resolveArchives());
     }
 
     @Test

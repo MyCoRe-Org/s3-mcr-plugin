@@ -48,6 +48,10 @@ public class MCRExternalStoreProxyResolverTest extends MCRStoreTestCase {
 
     private static final String DOWNLOAD_TOKEN = "MCR.ExternalStore.ProxyServlet.DownloadToken";
 
+    private static final String TOKEN_PROXY = MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY;
+
+    private static final String TOKEN_PROXY_PREFIX = "MCR.ExternalStore.DownloadProxy." + TOKEN_PROXY + ".";
+
     private MCRObjectID objectId;
 
     private MCRObjectID derivateId;
@@ -166,6 +170,82 @@ public class MCRExternalStoreProxyResolverTest extends MCRStoreTestCase {
     public void testResolveDownloadUrl_deletedStore() throws Exception {
         MCRMetadataManager.deleteMCRDerivate(derivateId);
         assertTrue(resolve(derivateId, "dir/file.txt").isEmpty());
+    }
+
+    @Test
+    public void testResolveProxyDownloadUrl() throws Exception {
+        final MCRObjectID storeId = createStore(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY);
+        assertEquals(MCRExternalStoreTestProvider.DOWNLOAD_URL + "dir/file.txt"
+            + MCRExternalStoreTestProvider.DOWNLOAD_URL_QUERY, resolveForProxy(storeId, "dir/file.txt").orElseThrow()
+                .toString());
+    }
+
+    @Test
+    public void testResolveProxyDownloadUrl_invalidToken() throws Exception {
+        final MCRObjectID storeId = createStore(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY);
+        assertTrue(MCRExternalStoreProxyResolver.resolveProxyDownloadUrl(TOKEN_PROXY, storeId, "dir/file.txt", null)
+            .isEmpty());
+        final String internalToken = MCRExternalStoreDownloadToken.create(storeId, "dir/file.txt", VALIDITY);
+        assertTrue(MCRExternalStoreProxyResolver.resolveProxyDownloadUrl(TOKEN_PROXY, storeId, "dir/file.txt",
+            internalToken).isEmpty());
+        final String otherPathToken = MCRExternalStoreDownloadToken.create(storeId, "data.zip", TOKEN_PROXY, VALIDITY);
+        assertTrue(MCRExternalStoreProxyResolver.resolveProxyDownloadUrl(TOKEN_PROXY, storeId, "dir/file.txt",
+            otherPathToken).isEmpty());
+        final String expiredToken = MCRExternalStoreDownloadToken.create(storeId, "dir/file.txt", TOKEN_PROXY,
+            Duration.ofMinutes(-1));
+        assertTrue(MCRExternalStoreProxyResolver.resolveProxyDownloadUrl(TOKEN_PROXY, storeId, "dir/file.txt",
+            expiredToken).isEmpty());
+    }
+
+    @Test
+    public void testResolveProxyDownloadUrl_otherDownloadProxy() throws Exception {
+        assertTrue(resolveForProxy(derivateId, "dir/file.txt").isEmpty());
+        final MCRObjectID storeId = createStore(MCRExternalStoreTestUtils.DOWNLOAD_PROXY);
+        assertTrue(resolveForProxy(storeId, "dir/file.txt").isEmpty());
+        final String token = MCRExternalStoreDownloadToken.create(storeId, "dir/file.txt",
+            MCRExternalStoreTestUtils.DOWNLOAD_PROXY, VALIDITY);
+        assertTrue(MCRExternalStoreProxyResolver.resolveProxyDownloadUrl(MCRExternalStoreTestUtils.DOWNLOAD_PROXY,
+            storeId, "dir/file.txt", token).isEmpty());
+    }
+
+    @Test
+    public void testResolveProxyDownloadUrl_internalDownloadProxy() {
+        final String token = MCRExternalStoreDownloadToken.create(derivateId, "dir/file.txt", VALIDITY);
+        assertTrue(MCRExternalStoreProxyResolver.resolveProxyDownloadUrl(MCRExternalStoreDownloadProxies.INTERNAL,
+            derivateId, "dir/file.txt", token).isEmpty());
+    }
+
+    @Test
+    public void testResolveProxyDownloadUrl_otherEndpoint() throws Exception {
+        final MCRObjectID storeId = createStore(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY);
+        MCRConfiguration2.set(TOKEN_PROXY_PREFIX + "Endpoint", "https://download.example.org");
+        assertTrue(resolveForProxy(storeId, "dir/file.txt").isEmpty());
+        MCRConfiguration2.set(TOKEN_PROXY_PREFIX + "Endpoint", "https://download.exampl");
+        assertTrue(resolveForProxy(storeId, "dir/file.txt").isEmpty());
+        MCRConfiguration2.set(TOKEN_PROXY_PREFIX + "Endpoint", MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY_ENDPOINT
+            + "/");
+        assertTrue(resolveForProxy(storeId, "dir/file.txt").isPresent());
+    }
+
+    @Test
+    public void testResolveProxyDownloadUrl_withoutDownloadToken() throws Exception {
+        final MCRObjectID storeId = createStore(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY);
+        MCRConfiguration2.set(TOKEN_PROXY_PREFIX + "DownloadToken", "false");
+        assertTrue(resolveForProxy(storeId, "dir/file.txt").isEmpty());
+    }
+
+    @Test
+    public void testResolveProxyDownloadUrl_notDownloadable() throws Exception {
+        final MCRObjectID storeId = createStore(MCRExternalStoreTestUtils.TOKEN_DOWNLOAD_PROXY);
+        assertTrue(resolveForProxy(storeId, "missing.txt").isEmpty());
+        assertTrue(resolveForProxy(storeId, "dir").isEmpty());
+        assertTrue(resolveForProxy(storeId, "data.zip/entry.txt").isEmpty());
+        assertTrue(resolveForProxy(storeId, "large.bin").isEmpty());
+    }
+
+    private static Optional<URL> resolveForProxy(MCRObjectID storeId, String path) {
+        return MCRExternalStoreProxyResolver.resolveProxyDownloadUrl(TOKEN_PROXY, storeId, path,
+            MCRExternalStoreDownloadToken.create(storeId, path, TOKEN_PROXY, VALIDITY));
     }
 
     private static Optional<URL> resolve(MCRObjectID storeId, String path) {

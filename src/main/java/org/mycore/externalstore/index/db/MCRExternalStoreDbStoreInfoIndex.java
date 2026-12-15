@@ -18,8 +18,14 @@
 
 package org.mycore.externalstore.index.db;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import org.mycore.datamodel.metadata.MCRObjectID;
 import org.mycore.externalstore.exception.MCRExternalStoreFileNameCollisionException;
@@ -27,13 +33,17 @@ import org.mycore.externalstore.exception.MCRExternalStoreNoSuchFileException;
 import org.mycore.externalstore.index.MCRExternalStoreInfoIndex;
 import org.mycore.externalstore.index.db.model.MCRExternalStoreFileInfoData;
 import org.mycore.externalstore.index.db.model.MCRExternalStoreInfoData;
+import org.mycore.externalstore.model.MCRExternalStoreArchiveInfo;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
+import org.mycore.externalstore.model.MCRExternalStoreFileInfo.FileFlag;
 import org.mycore.externalstore.util.MCRExternalStoreUtils;
 
 /**
  * Implements {@link MCRExternalStoreInfoIndex} using db as backend.
  */
 public class MCRExternalStoreDbStoreInfoIndex implements MCRExternalStoreInfoIndex {
+
+    private static final Logger LOGGER = LogManager.getLogger();
 
     private final MCRExternalStoreInfoRepository storeInfoRepository = new MCRExternalStoreInfoRepositoryImpl();
 
@@ -45,9 +55,46 @@ public class MCRExternalStoreDbStoreInfoIndex implements MCRExternalStoreInfoInd
     }
 
     @Override
-    public synchronized List<MCRExternalStoreFileInfo> listFileInfos(MCRObjectID derivateId, String path) {
-        return storeInfoRepository.findFileInfos(derivateId, path).stream().map(MCRExternalStoreDbMapper::toDomain)
-            .toList();
+    public List<MCRExternalStoreFileInfo> listFileInfos(MCRObjectID derivateId, String path, int offset, int limit) {
+        return storeInfoRepository.findFileInfos(derivateId, path, offset, limit).stream()
+            .map(MCRExternalStoreDbMapper::toDomain).toList();
+    }
+
+    @Override
+    public long countFileInfos(MCRObjectID derivateId, String path) {
+        return storeInfoRepository.countFileInfos(derivateId, path);
+    }
+
+    @Override
+    public synchronized void replaceArchiveInfos(MCRObjectID derivateId,
+        List<MCRExternalStoreArchiveInfo> archiveInfos) {
+        final MCRExternalStoreInfoData storeInfoData = getOrCreateStoreInfoData(derivateId);
+        storeInfoRepository.deleteFileInfosByFlag(storeInfoData, FileFlag.ARCHIVE_ENTRY.name());
+        storeInfoRepository.findFileInfosByFlag(storeInfoData, FileFlag.ARCHIVE.name())
+            .forEach(f -> f.getFlags().remove(FileFlag.ARCHIVE.name()));
+        final Set<String> paths = new HashSet<>(storeInfoRepository.findFilePaths(derivateId));
+        final List<MCRExternalStoreFileInfoData> entries = new ArrayList<>();
+        for (MCRExternalStoreArchiveInfo archiveInfo : archiveInfos) {
+            final String archivePath = archiveInfo.path();
+            final Optional<MCRExternalStoreFileInfoData> archive = storeInfoRepository.findFileInfo(derivateId,
+                MCRExternalStoreUtils.getFileName(archivePath), MCRExternalStoreUtils.getParentPath(archivePath));
+            if (archive.isEmpty()) {
+                LOGGER.warn("Skipping archive {} of {}, it is not indexed", archivePath, derivateId);
+                continue;
+            }
+            archive.get().getFlags().add(FileFlag.ARCHIVE.name());
+            for (MCRExternalStoreFileInfo fileInfo : archiveInfo.fileInfos()) {
+                final String entryPath = fileInfo.getAbsolutePath();
+                if (!paths.add(entryPath)) {
+                    LOGGER.warn("Skipping archive entry {} of {}, the path exists already", entryPath, derivateId);
+                    continue;
+                }
+                final MCRExternalStoreFileInfoData entry = MCRExternalStoreDbMapper.toData(fileInfo);
+                entry.getFlags().add(FileFlag.ARCHIVE_ENTRY.name());
+                entries.add(entry);
+            }
+        }
+        storeInfoRepository.insertFileInfos(storeInfoData, entries);
     }
 
     @Override
@@ -56,7 +103,7 @@ public class MCRExternalStoreDbStoreInfoIndex implements MCRExternalStoreInfoInd
     }
 
     @Override
-    public synchronized Optional<MCRExternalStoreFileInfo> findFileInfo(MCRObjectID derivateId, String path) {
+    public Optional<MCRExternalStoreFileInfo> findFileInfo(MCRObjectID derivateId, String path) {
         final String name = MCRExternalStoreUtils.getFileName(path);
         final String parentPath = MCRExternalStoreUtils.getParentPath(path);
         return storeInfoRepository.findFileInfo(derivateId, name, parentPath).map(MCRExternalStoreDbMapper::toDomain);

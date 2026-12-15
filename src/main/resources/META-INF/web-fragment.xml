@@ -12,4 +12,13 @@
         <url-pattern>/esp/*</url-pattern>
     </servlet-mapping>
 
+    <servlet>
+        <servlet-name>ExternalStoreResolveServlet</servlet-name>
+        <servlet-class>org.mycore.externalstore.proxy.MCRExternalStoreResolveServlet</servlet-class>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>ExternalStoreResolveServlet</servlet-name>
+        <url-pattern>/external-store-resolve/*</url-pattern>
+    </servlet-mapping>
+
 </web-fragment>

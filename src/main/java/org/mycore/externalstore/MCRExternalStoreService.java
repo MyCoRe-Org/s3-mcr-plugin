@@ -22,12 +22,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -73,6 +75,10 @@ public final class MCRExternalStoreService {
 
     private static final String PROPERTY_PEFIX = "MCR.ExternalStore.Service.";
 
+    private static final String ENDPOINT_TEST_PATH = "endpoint";
+
+    private static final Duration ENDPOINT_TEST_VALIDITY = Duration.ofMinutes(1);
+
     /**
      * Store provider settings filename.
      */
@@ -111,6 +117,9 @@ public final class MCRExternalStoreService {
     private static final MCRJobQueue CREATE_STORE_INFO_QUEUE = MCRJobQueueManager.getInstance()
         .getJobQueue(MCRExternalStoreCreateInfoJobAction.class);
 
+    private static final MCRJobQueue RESOLVE_ARCHIVES_QUEUE = MCRJobQueueManager.getInstance()
+        .getJobQueue(MCRExternalStoreResolveArchivesJobAction.class);
+
     private MCRExternalStoreService() {
     }
 
@@ -137,7 +146,8 @@ public final class MCRExternalStoreService {
      * @param downloadProxy id of a download proxy of {@link MCRExternalStoreDownloadProxies} or null
      * @param title title of the derivate or null
      * @return derivate id of the store
-     * @throws IllegalArgumentException if the settings are invalid or the download proxy is not available
+     * @throws IllegalArgumentException if the settings are invalid or the download proxy is not available or bound
+     * to another endpoint
      * @throws MCRExternalStoreUnavailableException if the store is not available with the settings
      * @throws MCRExternalStorePermissionException if the current user is not permitted to create the derivate
      * @throws MCRExternalStoreException if an error occurs while creating the store
@@ -148,7 +158,8 @@ public final class MCRExternalStoreService {
         ensureDownloadProxyAvailable(downloadProxy);
         final MCRDerivate derivate = newStoreDerivate(objectId, title);
         ensureCreatePermission(objectId, derivate.getId());
-        testStoreProviderSettings(storeType, storeProviderSettings);
+        final MCRExternalStoreProvider storeProvider = testStoreProviderSettings(storeType, storeProviderSettings);
+        ensureDownloadProxyEndpoint(() -> storeProvider, downloadProxy);
         final MCRObjectID derivateId = createStoreDerivate(derivate);
         final Map<String, String> settings = withDownloadProxy(storeProviderSettings, downloadProxy);
         settings.put(MCRExternalStore.TYPE, storeType);
@@ -248,8 +259,21 @@ public final class MCRExternalStoreService {
         return settings;
     }
 
-    private static void testStoreProviderSettings(String storeType, Map<String, String> storeProviderSettings) {
-        MCRExternalStoreProviderFactory.createStoreProvider(storeType, storeProviderSettings).ensureReadAccess();
+    private static void ensureDownloadProxyEndpoint(Supplier<MCRExternalStoreProvider> storeProvider,
+        String downloadProxy) {
+        if (MCRExternalStoreDownloadProxies.hasEndpoint(downloadProxy)
+            && !MCRExternalStoreDownloadProxies.isAllowedDownloadUrl(downloadProxy,
+                storeProvider.get().getDownloadUrl(ENDPOINT_TEST_PATH, ENDPOINT_TEST_VALIDITY))) {
+            throw new IllegalArgumentException("Download proxy " + downloadProxy + " is bound to another endpoint");
+        }
+    }
+
+    private static MCRExternalStoreProvider testStoreProviderSettings(String storeType,
+        Map<String, String> storeProviderSettings) {
+        final MCRExternalStoreProvider storeProvider = MCRExternalStoreProviderFactory.createStoreProvider(storeType,
+            storeProviderSettings);
+        storeProvider.ensureReadAccess();
+        return storeProvider;
     }
 
     /**
@@ -278,14 +302,17 @@ public final class MCRExternalStoreService {
      *
      * @param derivateId derivate id
      * @param storeProviderSettings map over provider store setting elements, without type and download proxy
-     * @throws IllegalArgumentException if the settings are invalid
+     * @throws IllegalArgumentException if the settings are invalid or the download proxy of the store is bound to
+     * another endpoint
      * @throws MCRExternalStoreUnavailableException if the store is not available with the settings
      * @throws MCRExternalStoreException if an error occurs while saving the settings
      */
     public static void updateStoreSettings(MCRObjectID derivateId, Map<String, String> storeProviderSettings) {
         ensureNoInternalSettings(storeProviderSettings);
         final MCRExternalStore store = getInstance().getStore(derivateId);
-        testStoreProviderSettings(store.getStoreType(), storeProviderSettings);
+        final MCRExternalStoreProvider storeProvider = testStoreProviderSettings(store.getStoreType(),
+            storeProviderSettings);
+        ensureDownloadProxyEndpoint(() -> storeProvider, store.getDownloadProxy());
         final Map<String, String> settings = new HashMap<>(storeProviderSettings);
         store.getStoreSettings().entrySet().stream()
             .filter(e -> MCRExternalStore.isDownloadProxySetting(e.getKey()))
@@ -299,12 +326,14 @@ public final class MCRExternalStoreService {
      *
      * @param derivateId derivate id
      * @param downloadProxy id of a download proxy of {@link MCRExternalStoreDownloadProxies} or null
-     * @throws IllegalArgumentException if the download proxy is not available
+     * @throws IllegalArgumentException if the download proxy is not available or bound to another endpoint
      * @throws MCRExternalStoreException if an error occurs while saving the settings
      */
     public static void updateDownloadProxy(MCRObjectID derivateId, String downloadProxy) {
         ensureDownloadProxyAvailable(downloadProxy);
-        final Map<String, String> settings = new HashMap<>(getInstance().getStore(derivateId).getStoreSettings());
+        final MCRExternalStore store = getInstance().getStore(derivateId);
+        ensureDownloadProxyEndpoint(store::getStoreProvider, downloadProxy);
+        final Map<String, String> settings = new HashMap<>(store.getStoreSettings());
         settings.keySet().removeIf(MCRExternalStore::isDownloadProxySetting);
         saveSettings(derivateId, withDownloadProxy(settings, downloadProxy));
     }
@@ -339,7 +368,44 @@ public final class MCRExternalStoreService {
     }
 
     /**
-     * Creates and saves info over an {@link MCRExternalStore} to derivate.
+     * Returns the status of the archive entries of a store.
+     * <p>
+     * The status is derived from the jobs which resolve the archives. A store without such jobs is ready.
+     *
+     * @param derivateId derivate id
+     * @return status
+     */
+    public static MCRExternalStoreIndexStatus getArchiveIndexStatus(MCRObjectID derivateId) {
+        final List<MCRJob> jobs = MCRJobQueueManager.getInstance().getJobDAO().getJobs(
+            MCRExternalStoreResolveArchivesJobAction.class,
+            MCRExternalStoreResolveArchivesJobAction.getParameters(derivateId), null, null, null);
+        return MCRExternalStoreCreateInfoJobAction.getIndexStatus(jobs);
+    }
+
+    /**
+     * Returns whether archives are resolved.
+     *
+     * @return true if archives are resolved
+     */
+    public static boolean isResolveArchivesEnabled() {
+        return getResolveArchiveMaxFileSize() > 0;
+    }
+
+    /**
+     * Enqueues a job which resolves the archives of a store.
+     *
+     * @param derivateId derivate id
+     * @throws MCRExternalStoreException if the job could not be added
+     */
+    public static void enqueueResolveArchivesJob(MCRObjectID derivateId) {
+        if (!RESOLVE_ARCHIVES_QUEUE.offer(MCRExternalStoreResolveArchivesJobAction.createJob(derivateId))) {
+            throw new MCRExternalStoreException("Job to resolve the archives of " + derivateId + " was not added");
+        }
+    }
+
+    /**
+     * Creates and saves the file infos of an {@link MCRExternalStore} to derivate. Archives are resolved afterwards by
+     * a job of their own.
      *
      * @param derivateId derivate id
      * @throws IOException if an I/O error occurs
@@ -348,21 +414,35 @@ public final class MCRExternalStoreService {
         final MCRExternalStoreProvider storeProvider = loadStoreProvider(derivateId);
         final List<MCRExternalStoreFileInfo> fileInfos = storeProvider.listFileInfosRecursive("");
         saveFileInfos(derivateId, fileInfos);
-        final long maxFileSize = getResolveArchiveMaxFileSize();
-        if (maxFileSize > 0) {
-            final List<MCRExternalStoreArchiveInfo> archives = new ArrayList<>();
-            fileInfos.stream().filter(f -> !f.isDirectory()).filter(f -> f.size() <= maxFileSize)
-                .filter(f -> MCRExternalStoreArchiveResolverFactory.checkResolvable(f.name())).forEach(f -> {
-                    try {
-                        final MCRExternalStoreArchiveInfo archive = MCRExternalStoreServiceHelper
-                            .createArchive(storeProvider, f);
-                        archives.add(archive);
-                    } catch (MCRExternalStoreException e) {
-                        LOGGER.warn(e);
-                    }
-                });
-            saveArchiveInfos(derivateId, archives);
+        if (isResolveArchivesEnabled()) {
+            enqueueResolveArchivesJob(derivateId);
         }
+    }
+
+    /**
+     * Resolves the archives of an {@link MCRExternalStore} and saves their entries to derivate.
+     *
+     * @param derivateId derivate id
+     * @throws IOException if an I/O error occurs
+     */
+    public static void resolveArchives(MCRObjectID derivateId) throws IOException {
+        final MCRExternalStoreProvider storeProvider = loadStoreProvider(derivateId);
+        final List<MCRExternalStoreFileInfo> fileInfos;
+        try (InputStream inputStream = Files.newInputStream(MCRPath.getPath(derivateId.toString(),
+            FILE_INFOS_FILENAME))) {
+            fileInfos = MCRExternalStoreServiceHelper.getFileInfos(inputStream);
+        }
+        final long maxFileSize = getResolveArchiveMaxFileSize();
+        final List<MCRExternalStoreArchiveInfo> archives = new ArrayList<>();
+        fileInfos.stream().filter(f -> !f.isDirectory()).filter(f -> f.size() <= maxFileSize)
+            .filter(f -> MCRExternalStoreArchiveResolverFactory.checkResolvable(f.name())).forEach(f -> {
+                try {
+                    archives.add(MCRExternalStoreServiceHelper.createArchive(storeProvider, f));
+                } catch (MCRExternalStoreException e) {
+                    LOGGER.warn(e);
+                }
+            });
+        saveArchiveInfos(derivateId, archives);
     }
 
     private static MCRExternalStoreProvider loadStoreProvider(MCRObjectID derivateId) {

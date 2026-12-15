@@ -25,24 +25,38 @@
     v-on:show="load">
     <template #modal-header="{ close }">
       <div class="text-truncate">
-        <h5 class="modal-title mb-0 text-truncate">{{ title || i18n.settings }}</h5>
+        <div class="d-flex align-items-center">
+          <h5 class="modal-title mb-0 text-truncate">{{ title || i18n.settings }}</h5>
+          <template v-if="store">
+            <span
+              v-b-tooltip.hover.bottom
+              class="badge ml-2 order-2 mcr-store-index-status"
+              :class="statusClass"
+              :title="i18n.indexStatusHelp">
+              {{ i18n.indexStatus }}: {{ i18n[`indexStatus${store.indexStatus}`] }}
+            </span>
+            <span
+              v-if="showArchiveStatus"
+              v-b-tooltip.hover.bottom
+              class="badge ml-2 order-3 mcr-store-archive-index-status"
+              :class="archiveStatusClass"
+              :title="i18n.archiveIndexStatusHelp">
+              {{ i18n.archiveIndexStatus }}: {{ archiveStatusLabel }}
+            </span>
+          </template>
+        </div>
         <small class="text-muted">
           <i class="fas fa-database mr-1" aria-hidden="true" />
           <template v-if="store">{{ typeLabel }} · </template>{{ derivateId }}
         </small>
       </div>
-      <div class="d-flex align-items-center ml-auto pl-3">
-        <span v-if="store" class="badge mr-3" :class="statusClass">
-          {{ i18n[`indexStatus${store.indexStatus}`] }}
-        </span>
-        <button
-          type="button"
-          class="close m-0 p-0"
-          :aria-label="i18n.close"
-          v-on:click="close()">
-          <span aria-hidden="true">&times;</span>
-        </button>
-      </div>
+      <button
+        type="button"
+        class="close"
+        :aria-label="i18n.close"
+        v-on:click="close()">
+        <span aria-hidden="true">&times;</span>
+      </button>
     </template>
     <div v-if="loading" class="text-center my-3">
       <b-spinner :label="i18n.loading" />
@@ -160,12 +174,15 @@
 </template>
 
 <script lang="ts">
-import { Component, Prop, Vue } from 'vue-property-decorator';
+import {
+  Component, Prop, Vue, Watch,
+} from 'vue-property-decorator';
 import {
   BAlert,
   BButton,
   BModal,
   BSpinner,
+  VBTooltip,
 } from 'bootstrap-vue';
 import I18n from '@/i18n';
 import S3SettingsFields from '@/components/S3SettingsFields.vue';
@@ -197,6 +214,9 @@ type SettingField = 'protocol' | 'endpoint' | 'bucket' | 'directory' | 'accessKe
     BSpinner,
     S3SettingsFields,
   },
+  directives: {
+    'b-tooltip': VBTooltip,
+  },
 })
 export default class StoreSettingsDialog extends Vue {
   @Prop({ required: true })
@@ -216,6 +236,12 @@ export default class StoreSettingsDialog extends Vue {
 
   @Prop({ default: '' })
   title!: string;
+
+  @Prop({ required: false })
+  indexStatus?: IndexStatus;
+
+  @Prop({ required: false })
+  archiveIndexStatus?: IndexStatus;
 
   store: StoreInfo | null = null;
 
@@ -248,6 +274,12 @@ export default class StoreSettingsDialog extends Vue {
     indexStatusPENDING: '',
     indexStatusREADY: '',
     indexStatusFAILED: '',
+    indexStatusHelp: '',
+    archiveIndexStatus: '',
+    archiveIndexStatusPENDING: '',
+    archiveIndexStatusREADY: '',
+    archiveIndexStatusFAILED: '',
+    archiveIndexStatusHelp: '',
     connection: '',
     protocol: '',
     endpoint: '',
@@ -276,7 +308,22 @@ export default class StoreSettingsDialog extends Vue {
   }
 
   get canEditSettings(): boolean {
-    return this.store !== null && this.store.indexStatus === IndexStatus.READY;
+    return this.store !== null && this.store.indexStatus === IndexStatus.READY
+      && this.store.archiveIndexStatus !== IndexStatus.PENDING;
+  }
+
+  @Watch('indexStatus')
+  onIndexStatusChange(status?: IndexStatus): void {
+    if (this.store !== null && status !== undefined) {
+      this.store.indexStatus = status;
+    }
+  }
+
+  @Watch('archiveIndexStatus')
+  onArchiveIndexStatusChange(status?: IndexStatus): void {
+    if (this.store !== null && status !== undefined) {
+      this.store.archiveIndexStatus = status;
+    }
   }
 
   get formSettings(): S3BucketSettings {
@@ -292,6 +339,19 @@ export default class StoreSettingsDialog extends Vue {
       default:
         return 'badge-info';
     }
+  }
+
+  get showArchiveStatus(): boolean {
+    return this.store?.archiveIndexStatus === IndexStatus.PENDING
+      || this.store?.archiveIndexStatus === IndexStatus.FAILED;
+  }
+
+  get archiveStatusLabel(): string {
+    return this.i18n[`archiveIndexStatus${this.store?.archiveIndexStatus}`];
+  }
+
+  get archiveStatusClass(): string {
+    return this.store?.archiveIndexStatus === IndexStatus.FAILED ? 'badge-warning' : 'badge-info';
   }
 
   get proxyOptions(): string[] {

@@ -18,7 +18,7 @@
 
 import { mount } from '@vue/test-utils';
 import App from '@/App.vue';
-import { getStore } from '@/api/Client';
+import { getErrorMessage, getStore, resolveArchives } from '@/api/Client';
 import { fakeResponse, flush, modalStub } from './helpers';
 
 jest.mock('@/i18n', () => ({
@@ -35,6 +35,7 @@ jest.mock('@/api/Client', () => ({
   getStore: jest.fn(),
   deleteDerivate: jest.fn(),
   getErrorMessage: jest.fn(),
+  resolveArchives: jest.fn(),
 }));
 
 const mountApp = async (canCreate: boolean) => {
@@ -104,15 +105,23 @@ describe('App', () => {
       }
     };
 
-    const status = (indexStatus: string) => fakeResponse({ type: 's3', indexStatus, downloadProxy: null });
+    const status = (indexStatus: string, archiveIndexStatus = 'READY', resolveArchivesEnabled = true) => fakeResponse({
+      type: 's3', indexStatus, archiveIndexStatus, resolveArchivesEnabled, downloadProxy: null,
+    });
 
-    const mountPolling = async () => {
+    type Hints = { resolveArchivesHint(id: string): string };
+
+    const hintOf = (wrapper: ReturnType<typeof mount>) => (wrapper.vm as unknown as Hints)
+      .resolveArchivesHint('mir_derivate_00000001');
+
+    const mountPolling = async (canManage = false) => {
       const wrapper = mount(App, {
+        attachTo: document.getElementById('app-root') as HTMLElement,
         propsData: {
           baseUrl: 'https://example.org/',
           objectId: 'mir_mods_00000001',
           stores: '[{"id":"mir_derivate_00000001","title":"Store","canEdit":false,'
-            + '"canManage":false,"canDelete":false}]',
+            + `"canManage":${canManage},"canDelete":false}]`,
           canCreate: false,
         },
         stubs: { BModal: modalStub, FileBrowserDerivate: true },
@@ -121,9 +130,31 @@ describe('App', () => {
       return wrapper;
     };
 
-    const statusOf = (wrapper: ReturnType<typeof mount>) => (wrapper.vm as unknown as {
+    type AppState = {
       indexStatuses: Record<string, string>;
-    }).indexStatuses.mir_derivate_00000001;
+      archiveStatuses: Record<string, string>;
+      reloadKeys: Record<string, number>;
+    };
+
+    const stateOf = (wrapper: ReturnType<typeof mount>) => wrapper.vm as unknown as AppState;
+
+    const statusOf = (wrapper: ReturnType<typeof mount>) => stateOf(wrapper)
+      .indexStatuses.mir_derivate_00000001;
+
+    const archiveStatusOf = (wrapper: ReturnType<typeof mount>) => stateOf(wrapper)
+      .archiveStatuses.mir_derivate_00000001;
+
+    const resolveItem = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('.dropdown-item')
+      .filter((item) => item.text() === 'resolveArchives').at(0);
+
+    const confirmResolve = (wrapper: ReturnType<typeof mount>) => wrapper.findAll('button')
+      .filter((button) => button.text() === 'resolveArchives').at(0);
+
+    const resolveArchivesConfirmed = async (wrapper: ReturnType<typeof mount>) => {
+      await resolveItem(wrapper).find('a').trigger('click');
+      await settle();
+      await confirmResolve(wrapper).trigger('click');
+    };
 
     beforeEach(() => {
       jest.useFakeTimers();
@@ -157,6 +188,103 @@ describe('App', () => {
       jest.advanceTimersByTime(60000);
       await settle();
       expect(getStoreMock).toHaveBeenCalledTimes(2);
+      wrapper.destroy();
+    });
+
+    it('polls the archives and reloads the files when they are ready', async () => {
+      getStoreMock.mockResolvedValueOnce(status('READY', 'PENDING'))
+        .mockResolvedValueOnce(status('READY', 'READY'));
+      const wrapper = await mountPolling();
+      expect(wrapper.text()).toContain('archivesPending');
+      jest.advanceTimersByTime(5000);
+      await settle();
+      expect(archiveStatusOf(wrapper)).toBe('READY');
+      expect(stateOf(wrapper).reloadKeys.mir_derivate_00000001).toBe(1);
+      expect(wrapper.text()).not.toContain('archivesPending');
+      wrapper.destroy();
+    });
+
+    it('resolves the archives again and polls them', async () => {
+      getStoreMock.mockResolvedValueOnce(status('READY'))
+        .mockResolvedValueOnce(status('READY', 'READY'));
+      (resolveArchives as jest.Mock).mockResolvedValueOnce(fakeResponse({}, 202));
+      const wrapper = await mountPolling(true);
+      await resolveArchivesConfirmed(wrapper);
+      await settle();
+      expect(resolveArchives).toHaveBeenCalledWith(
+        'https://example.org/',
+        'mir_mods_00000001',
+        'mir_derivate_00000001',
+        undefined,
+      );
+      expect(archiveStatusOf(wrapper)).toBe('PENDING');
+      jest.advanceTimersByTime(5000);
+      await settle();
+      expect(getStoreMock).toHaveBeenCalledTimes(2);
+      expect(archiveStatusOf(wrapper)).toBe('READY');
+      wrapper.destroy();
+    });
+
+    it('shows why the archives cannot be resolved again', async () => {
+      getStoreMock.mockResolvedValueOnce(status('READY'));
+      (resolveArchives as jest.Mock).mockResolvedValueOnce(fakeResponse({}, 409));
+      (getErrorMessage as jest.Mock).mockResolvedValueOnce('Archives are pending');
+      const wrapper = await mountPolling(true);
+      await resolveArchivesConfirmed(wrapper);
+      await settle();
+      expect(wrapper.text()).toContain('resolveArchivesError Archives are pending');
+      expect(archiveStatusOf(wrapper)).toBe('READY');
+      wrapper.destroy();
+    });
+
+    it('sends one request when resolving the archives is clicked twice', async () => {
+      getStoreMock.mockResolvedValue(status('READY'));
+      let respond: (response: Response) => void = () => undefined;
+      (resolveArchives as jest.Mock).mockReset().mockReturnValueOnce(new Promise((resolve) => {
+        respond = resolve;
+      }));
+      const wrapper = await mountPolling(true);
+      await resolveArchivesConfirmed(wrapper);
+      expect(resolveItem(wrapper).find('a').classes()).toContain('disabled');
+      await confirmResolve(wrapper).trigger('click');
+      respond(fakeResponse({}, 202));
+      await settle();
+      expect(resolveArchives).toHaveBeenCalledTimes(1);
+      wrapper.destroy();
+    });
+
+    it('resolves the archives only after confirmation', async () => {
+      getStoreMock.mockResolvedValue(status('READY'));
+      (resolveArchives as jest.Mock).mockReset();
+      const wrapper = await mountPolling(true);
+      await resolveItem(wrapper).find('a').trigger('click');
+      await settle();
+      expect(wrapper.text()).toContain('resolveArchivesModal');
+      expect(resolveArchives).not.toHaveBeenCalled();
+      wrapper.destroy();
+    });
+
+    it('disables resolving the archives while they are pending', async () => {
+      getStoreMock.mockResolvedValue(status('READY', 'PENDING'));
+      const wrapper = await mountPolling(true);
+      expect(resolveItem(wrapper).find('a').classes()).toContain('disabled');
+      expect(hintOf(wrapper)).toBe('resolveArchivesPending');
+      wrapper.destroy();
+    });
+
+    it('disables resolving the archives if it is disabled', async () => {
+      getStoreMock.mockResolvedValue(status('READY', 'READY', false));
+      const wrapper = await mountPolling(true);
+      expect(resolveItem(wrapper).find('a').classes()).toContain('disabled');
+      expect(hintOf(wrapper)).toBe('resolveArchivesDisabled');
+      wrapper.destroy();
+    });
+
+    it('allows resolving the archives without a hint if they are ready', async () => {
+      getStoreMock.mockResolvedValue(status('READY'));
+      const wrapper = await mountPolling(true);
+      expect(resolveItem(wrapper).find('a').classes()).not.toContain('disabled');
+      expect(hintOf(wrapper)).toBe('');
       wrapper.destroy();
     });
 

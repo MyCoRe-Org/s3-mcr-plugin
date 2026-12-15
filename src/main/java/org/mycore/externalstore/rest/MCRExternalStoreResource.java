@@ -59,6 +59,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DefaultValue;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -112,7 +113,31 @@ public class MCRExternalStoreResource {
         final MCRExternalStore store = loadStore();
         final String downloadProxy = canManageStore() ? store.getDownloadProxy() : null;
         return new MCRStoreDto(store.getStoreType(), MCRExternalStoreService.getIndexStatus(derivateId),
-            downloadProxy);
+            MCRExternalStoreService.getArchiveIndexStatus(derivateId),
+            MCRExternalStoreService.isResolveArchivesEnabled(), downloadProxy);
+    }
+
+    /**
+     * Resolves the archives of a store again by a job. Their entries are replaced when the job has finished.
+     *
+     * @return response with status 202
+     */
+    @POST
+    @Path("archives")
+    @MCRRequireTransaction
+    public Response resolveArchives() {
+        ensureStoreExists();
+        ensureManagePermission();
+        ensureStoreReady();
+        if (!MCRExternalStoreService.isResolveArchivesEnabled()) {
+            throw error(Response.Status.CONFLICT.getStatusCode(), "Resolving archives is disabled");
+        }
+        try {
+            MCRExternalStoreService.enqueueResolveArchivesJob(derivateId);
+        } catch (MCRExternalStoreException e) {
+            throw error(Response.Status.SERVICE_UNAVAILABLE.getStatusCode(), "Archives cannot be resolved now", e);
+        }
+        return Response.accepted().build();
     }
 
     /**
@@ -240,20 +265,22 @@ public class MCRExternalStoreResource {
             ? new MCRExternalStoreFileInfo.Builder("", "").directory(true).build()
             : findFileInfo(relativePath);
         if (fileInfo.isDirectory() || (fileInfo.flags().contains(FileFlag.ARCHIVE) && isJsonRequested())) {
-            final List<MCRExternalStoreFileInfoDto> fileInfos = listFileInfos(relativePath, fileInfo);
-            final List<MCRExternalStoreFileInfoDto> result = fileInfos.stream().skip(offset).limit(limit).toList();
+            final List<MCRExternalStoreFileInfoDto> result = listFileInfos(relativePath, fileInfo, offset, limit);
+            final long totalCount = offset == 0 && result.size() < limit ? result.size()
+                : INDEX.countFileInfos(derivateId, relativePath);
             return Response.ok(result, MediaType.APPLICATION_JSON_TYPE)
-                .header(HEADER_TOTAL_COUNT, fileInfos.size())
+                .header(HEADER_TOTAL_COUNT, totalCount)
                 .header(HttpHeaders.VARY, HttpHeaders.ACCEPT).build();
         }
         return Response.seeOther(URI.create(getCheckedDownloadUrl(relativePath, fileInfo)))
             .cacheControl(noStore()).header(HttpHeaders.VARY, HttpHeaders.ACCEPT).build();
     }
 
-    private List<MCRExternalStoreFileInfoDto> listFileInfos(String path, MCRExternalStoreFileInfo fileInfo) {
+    private List<MCRExternalStoreFileInfoDto> listFileInfos(String path, MCRExternalStoreFileInfo fileInfo, int offset,
+        int limit) {
         final boolean downloadable = !fileInfo.flags().contains(FileFlag.ARCHIVE)
             && !fileInfo.flags().contains(FileFlag.ARCHIVE_ENTRY);
-        return INDEX.listFileInfos(derivateId, path).stream()
+        return INDEX.listFileInfos(derivateId, path, offset, limit).stream()
             .map(i -> MCRExternalStoreResourceHelper.toDto(i, downloadable)).toList();
     }
 
@@ -338,11 +365,6 @@ public class MCRExternalStoreResource {
     private String createDownloadUrl(String path) {
         final MCRExternalStore store = MCRExternalStoreService.getInstance().getStore(derivateId);
         final String downloadProxy = store.getDownloadProxy();
-        if (MCRExternalStoreDownloadProxies.INTERNAL.equals(downloadProxy)
-            && MCRExternalStoreDownloadProxies.isDownloadTokenEnabled()) {
-            return MCRExternalStoreDownloadProxies.getInternalDownloadUrl(derivateId, path)
-                .orElseThrow(() -> unavailableDownloadProxy(downloadProxy));
-        }
         final URL downloadUrl = store.getStoreProvider()
             .getDownloadUrl(path, MCRExternalStoreConstants.DOWNLOAD_URL_VALIDITY);
         if (downloadProxy == null) {
@@ -357,7 +379,8 @@ public class MCRExternalStoreResource {
     }
 
     private WebApplicationException unavailableDownloadProxy(String downloadProxy) {
-        LOGGER.warn("Download proxy {} of store {} is not configured", downloadProxy, derivateId);
+        LOGGER.warn("Download proxy {} of store {} is not configured or not bound to its endpoint", downloadProxy,
+            derivateId);
         return error(Response.Status.SERVICE_UNAVAILABLE.getStatusCode(), "Download proxy is not available");
     }
 
@@ -424,7 +447,8 @@ public class MCRExternalStoreResource {
 
     /**
      * Ensures that the file infos of the store have been created. While they are created, the job would use the
-     * settings while they are replaced. If creating them has failed, the store has to be created again.
+     * settings while they are replaced. If creating them has failed, the store has to be created again. The same applies
+     * while its archives are resolved.
      *
      * @throws WebApplicationException with status 409 if the store is not ready
      */
@@ -436,6 +460,9 @@ public class MCRExternalStoreResource {
         if (status == MCRExternalStoreIndexStatus.FAILED) {
             throw error(Response.Status.CONFLICT.getStatusCode(),
                 "File infos of " + derivateId + " could not be created, the store has to be created again");
+        }
+        if (MCRExternalStoreService.getArchiveIndexStatus(derivateId) == MCRExternalStoreIndexStatus.PENDING) {
+            throw error(Response.Status.CONFLICT.getStatusCode(), "Archives of " + derivateId + " are pending");
         }
     }
 
