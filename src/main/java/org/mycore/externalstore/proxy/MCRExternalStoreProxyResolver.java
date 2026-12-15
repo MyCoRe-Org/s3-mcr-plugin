@@ -23,6 +23,7 @@ import java.net.URI;
 import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -39,13 +40,19 @@ import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo.FileFlag;
 
 /**
- * Resolves the requests of the proxy servlet to download urls of the stores.
+ * Resolves the requests of the proxy servlet and of the resolve servlet to download urls of the stores.
  * <p>
- * The proxy servlet only forwards downloads, which the REST API hands out: the store has to use the proxy servlet as
- * download proxy, the file has to be downloadable and the request has to carry a valid download token for the file or
- * the query of its download url. So the proxy servlet cannot be used to reach other resources of an endpoint.
+ * Only downloads which the REST API hands out are resolved: the store has to use the download proxy of the request,
+ * the file has to be downloadable and the request has to carry a valid download token for the file or the query of
+ * its download url. So a download proxy cannot be used to reach other resources of an endpoint.
  */
 public final class MCRExternalStoreProxyResolver {
+
+    /**
+     * Validity of the download urls handed out to download proxies with the resolve servlet. They request it
+     * right away, so it can be short.
+     */
+    public static final Duration RESOLVED_DOWNLOAD_URL_VALIDITY = Duration.ofMinutes(5);
 
     private MCRExternalStoreProxyResolver() {
     }
@@ -74,21 +81,48 @@ public final class MCRExternalStoreProxyResolver {
                 derivateId, path)) {
                 return Optional.empty();
             }
-            return findDownloadUrl(derivateId, path);
+            return findDownloadUrl(MCRExternalStoreDownloadProxies.INTERNAL, derivateId, path,
+                MCRExternalStoreConstants.DOWNLOAD_URL_VALIDITY);
         }
-        return findDownloadUrl(derivateId, path)
+        return findDownloadUrl(MCRExternalStoreDownloadProxies.INTERNAL, derivateId, path,
+            MCRExternalStoreConstants.DOWNLOAD_URL_VALIDITY)
             .filter(downloadUrl -> parameters.keySet().containsAll(getParameters(downloadUrl.getQuery()).keySet()))
             .flatMap(downloadUrl -> withQuery(downloadUrl, query));
     }
 
-    private static Optional<URL> findDownloadUrl(MCRObjectID derivateId, String path) {
+    /**
+     * Resolves a request of a download proxy to the resolve servlet to the download url, which the download
+     * proxy requests.
+     * <p>
+     * The download proxy has to use the resolve servlet, the token has to be valid for the file and the
+     * download proxy, the store has to use the download proxy and the download url has to start with the endpoint of
+     * the download proxy.
+     *
+     * @param downloadProxy id of the download proxy
+     * @param derivateId derivate id of the store
+     * @param path path of the file in the store
+     * @param token download token of the request or null
+     * @return download url or empty if the download proxy must not download the file
+     */
+    public static Optional<URL> resolveProxyDownloadUrl(String downloadProxy, MCRObjectID derivateId, String path,
+        String token) {
+        if (!MCRExternalStoreDownloadProxies.isResolveEnabled(downloadProxy)
+            || !MCRExternalStoreDownloadToken.isValid(token, derivateId, path, downloadProxy)) {
+            return Optional.empty();
+        }
+        return findDownloadUrl(downloadProxy, derivateId, path, RESOLVED_DOWNLOAD_URL_VALIDITY)
+            .filter(downloadUrl -> MCRExternalStoreDownloadProxies.isAllowedDownloadUrl(downloadProxy, downloadUrl));
+    }
+
+    private static Optional<URL> findDownloadUrl(String downloadProxy, MCRObjectID derivateId, String path,
+        Duration validity) {
         final MCRExternalStore store;
         try {
             store = MCRExternalStoreService.getInstance().getStore(derivateId);
         } catch (MCRExternalStoreNotExistsException e) {
             return Optional.empty();
         }
-        if (!MCRExternalStoreDownloadProxies.INTERNAL.equals(store.getDownloadProxy())) {
+        if (!downloadProxy.equals(store.getDownloadProxy())) {
             return Optional.empty();
         }
         final boolean downloadable = MCRExternalStoreInfoIndexManager.getInfoIndex().findFileInfo(derivateId, path)
@@ -96,8 +130,7 @@ public final class MCRExternalStoreProxyResolver {
         if (!downloadable) {
             return Optional.empty();
         }
-        return Optional.of(store.getStoreProvider().getDownloadUrl(path,
-            MCRExternalStoreConstants.DOWNLOAD_URL_VALIDITY));
+        return Optional.of(store.getStoreProvider().getDownloadUrl(path, validity));
     }
 
     private static Optional<URL> withQuery(URL downloadUrl, String query) {

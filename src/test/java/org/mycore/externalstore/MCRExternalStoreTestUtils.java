@@ -65,6 +65,31 @@ public final class MCRExternalStoreTestUtils {
     public static final String DOWNLOAD_PROXY_URL = "https://proxy.example/s3";
 
     /**
+     * Id of a download proxy with download tokens, which asks the resolve servlet.
+     */
+    public static final String TOKEN_DOWNLOAD_PROXY = "gateway";
+
+    /**
+     * Url of {@link #TOKEN_DOWNLOAD_PROXY}.
+     */
+    public static final String TOKEN_DOWNLOAD_PROXY_URL = "https://gateway.example";
+
+    /**
+     * Endpoint of {@link #TOKEN_DOWNLOAD_PROXY}, the one of the download urls of the test provider.
+     */
+    public static final String TOKEN_DOWNLOAD_PROXY_ENDPOINT = "https://download.example";
+
+    /**
+     * Key of {@link #TOKEN_DOWNLOAD_PROXY} for the resolve servlet.
+     */
+    public static final String TOKEN_DOWNLOAD_PROXY_KEY = "resolve-key";
+
+    /**
+     * Id of a download proxy with download tokens, but without endpoint.
+     */
+    public static final String UNBOUND_DOWNLOAD_PROXY = "unbound";
+
+    /**
      * Url of the proxy servlet.
      */
     public static final String PROXY_SERVLET_URL = "https://repository.example/esp";
@@ -108,6 +133,16 @@ public final class MCRExternalStoreTestUtils {
         testProperties.put("MCR.ExternalStore.ProxyServlet.Url", PROXY_SERVLET_URL);
         testProperties.put("MCR.ExternalStore.DownloadProxy." + DOWNLOAD_PROXY + ".Url", DOWNLOAD_PROXY_URL);
         testProperties.put("MCR.ExternalStore.DownloadProxy." + EMPTY_DOWNLOAD_PROXY + ".Url", "");
+        testProperties.put("MCR.ExternalStore.DownloadProxy." + TOKEN_DOWNLOAD_PROXY + ".Url",
+            TOKEN_DOWNLOAD_PROXY_URL);
+        testProperties.put("MCR.ExternalStore.DownloadProxy." + TOKEN_DOWNLOAD_PROXY + ".Endpoint",
+            TOKEN_DOWNLOAD_PROXY_ENDPOINT);
+        testProperties.put("MCR.ExternalStore.DownloadProxy." + TOKEN_DOWNLOAD_PROXY + ".DownloadToken", "true");
+        testProperties.put("MCR.ExternalStore.DownloadProxy." + TOKEN_DOWNLOAD_PROXY + ".ResolveKey",
+            "old-key, " + TOKEN_DOWNLOAD_PROXY_KEY);
+        testProperties.put("MCR.ExternalStore.DownloadProxy." + UNBOUND_DOWNLOAD_PROXY + ".Url",
+            "https://unbound.example");
+        testProperties.put("MCR.ExternalStore.DownloadProxy." + UNBOUND_DOWNLOAD_PROXY + ".DownloadToken", "true");
         // jobs are added, but not processed
         testProperties.put("MCR.QueuedJob.activated", "false");
     }

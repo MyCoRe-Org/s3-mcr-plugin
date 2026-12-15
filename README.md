@@ -160,6 +160,26 @@ MCR.ExternalStore.DownloadProxy.campus.Url=https://proxy.example.org/s3
 Stores which were created with the former settings `useDownloadProxy` and `customDownloadProxyUrl` keep working.
 They use `internal`, or `custom` with an individual proxy url, which cannot be set anymore.
 
+An endpoint binds a proxy to the endpoint of its stores: a download url is only routed through the proxy if it starts
+with the endpoint, for stores with virtual-hosted-style access this is the host of the bucket. The proxy cannot be set
+for a store of another endpoint. If the endpoint changes afterwards, the download urls of the store get `503`.
+```
+MCR.ExternalStore.DownloadProxy.campus.Endpoint=https://s3.example.org
+```
+
+### Stream through a proxy with download token
+The proxy servlet streams every download through the application server. A proxy with download token, e.g. nginx with
+`auth_request`, streams the files itself and asks the application for each request, so the permissions stay in the
+application and the data does not pass the application server. It needs an endpoint and a key:
+```
+MCR.ExternalStore.DownloadProxy.gateway.Url=https://download.example.org
+MCR.ExternalStore.DownloadProxy.gateway.Endpoint=https://s3.example.org
+MCR.ExternalStore.DownloadProxy.gateway.DownloadToken=true
+MCR.ExternalStore.DownloadProxy.gateway.ResolveKey=<key>
+```
+The interface for such a proxy, the keys and what a proxy has to do are described in
+[docs/download-proxy.md](docs/download-proxy.md).
+
 
 ## REST API
 A store is a derivate of an object, it is managed in the REST API v2 under
