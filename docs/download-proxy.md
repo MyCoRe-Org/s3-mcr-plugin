@@ -55,8 +55,8 @@ Downloads through the proxy do not appear in the access log of the application.
 ## Requirements for a proxy
 A proxy with download token, e.g. nginx with `auth_request`, has to:
 - forward only `GET` requests whose path has the form `/<derid>/<path>` of the download urls and reject `.` and `..`
-  segments, `;` and encoded dots, slashes and backslashes, before it asks the resolve servlet: it forwards the path to
-  the application server, which would otherwise normalize it out of `external-store-resolve/`
+  segments, `;` and encoded semicolons, dots, slashes and backslashes, before it asks the resolve servlet: it forwards
+  the path to the application server, which would otherwise normalize it out of `external-store-resolve/`
 - ask the resolve servlet with its key and the path and query of the request, without body, cookies and `Range`, and
   only stream the file for `204`
 - only request presigned urls which start with the endpoint of its stores

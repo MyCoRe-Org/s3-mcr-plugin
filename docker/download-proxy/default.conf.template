@@ -4,7 +4,7 @@ log_format external_store_proxy '$remote_addr [$time_local] "$request_method $ur
     '$request_time "$http_user_agent" $request_id';
 
 map $request_uri $external_store_valid_request {
-    "~(^|/)\.\.?(/|\?)|%2[eEfF]|%5[cC]|%00" 0;
+    "~(^|/)\.\.?(/|\?)|%2[eEfF]|%3[bB]|%5[cC]|%00" 0;
     "~^/[A-Za-z0-9]+_derivate_[0-9]+(/[A-Za-z0-9.*_~%-]+)+\?token=[A-Za-z0-9_.-]+$" 1;
     default 0;
 }

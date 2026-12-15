@@ -46,6 +46,17 @@ The container does not start with missing or invalid variables. In `compose.yaml
 `/run/secrets/resolve-key`, the port is published on `PROXY_PORT` (default `127.0.0.1:8090`), and the network has
 the fixed gateway `172.30.0.1`, which is the address of a web server on the host in front of the proxy.
 
+`compose.yaml` always requires the key: the application server is reached via the network, so it does not only
+listen on the local host, which is the condition for a proxy without key. To run without key anyway, reset the
+secret in `compose.override.yaml` (Docker Compose 2.24 or later):
+```yaml
+services:
+  download-proxy:
+    environment:
+      RESOLVE_KEY_FILE: ""
+    secrets: !reset []
+```
+
 ## Web server in front
 The image serves HTTP, TLS has to be terminated in front of it, and the url of the proxy must be the root of its host
 or the prefix must be removed in front of it. With Apache on the host of the application, the proxy can be served
@@ -84,7 +95,8 @@ the container are shown by `docker network ls` and `docker ps`.
 
 ## Behavior
 - Only `GET` is forwarded, and only paths of the form `/<derid>/<path>?token=<token>`. `.` and `..` segments, `;` and
-  encoded dots, slashes and backslashes are rejected before the resolve servlet is asked.
+  encoded semicolons, dots, slashes and backslashes are rejected before the resolve servlet is asked, so files whose
+  name contains `;` or `\` cannot be downloaded through the proxy.
 - Only presigned urls of `ALLOWED_UPSTREAM` are requested, other urls end in `403`.
 - `Range` is forwarded to the store.
 - `Content-Disposition` from the resolve servlet, `Content-Security-Policy: sandbox; default-src 'none'` and
