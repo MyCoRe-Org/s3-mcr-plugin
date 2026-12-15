@@ -6,6 +6,11 @@ on:
       - main
       - '[0-9][0-9][0-9][0-9].[0-9][0-9].x'
   workflow_dispatch:
+    inputs:
+      dispatched-by:
+        description: URL of the workflow run that triggered this run, empty when triggered manually
+        required: false
+        type: string
 
 permissions:
   contents: read
