@@ -1,0 +1,142 @@
+include /etc/nginx/external-store-proxy/static-hosts.conf;
+
+log_format external_store_proxy '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent '
+    '$request_time "$http_user_agent" $request_id';
+
+map $request_uri $external_store_valid_request {
+    "~(^|/)\.\.?(/|\?)|%2[eEfF]|%3[bB]|%5[cC]|%00" 0;
+    "~^/[A-Za-z0-9]+_derivate_[0-9]+(/[A-Za-z0-9.*_~%-]+)+\?token=[A-Za-z0-9_.-]+$" 1;
+    default 0;
+}
+
+map $external_store_download_url $external_store_upstream {
+    "~^${ALLOWED_UPSTREAM_REGEX}/" $external_store_download_url;
+    default http://127.0.0.1:8081/rejected;
+}
+
+limit_req_zone $binary_remote_addr zone=external_store_requests:10m rate=${REQUEST_RATE};
+limit_conn_zone $binary_remote_addr zone=external_store_connections:10m;
+
+server {
+    listen 127.0.0.1:8081;
+    access_log off;
+    return 403;
+}
+
+server {
+    listen ${LISTEN_PORT};
+    server_tokens off;
+    access_log /dev/stdout external_store_proxy;
+    resolver ${RESOLVER} valid=300s;
+    include /etc/nginx/external-store-proxy/real-ip.conf;
+
+    proxy_ssl_server_name on;
+    proxy_ssl_verify on;
+    proxy_ssl_verify_depth 4;
+    proxy_ssl_trusted_certificate ${TRUSTED_CERTIFICATE};
+
+    limit_req_status 429;
+    limit_conn_status 429;
+    limit_req_log_level info;
+    limit_conn_log_level info;
+
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location = /_resolve {
+        internal;
+        proxy_pass ${RESOLVE_URL}$request_uri;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Range "";
+        proxy_set_header If-Range "";
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie "";
+        proxy_set_header X-Request-Id $request_id;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-ExternalStore-Resolve-Key "${RESOLVE_KEY}";
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 30s;
+    }
+
+    location / {
+        limit_except GET {
+            deny all;
+        }
+        limit_req zone=external_store_requests burst=${REQUEST_BURST} nodelay;
+        limit_conn external_store_connections ${CONNECTION_LIMIT};
+
+        if ($external_store_valid_request = 0) {
+            return 404;
+        }
+
+        auth_request /_resolve;
+        auth_request_set $external_store_download_url $upstream_http_x_download_url;
+        auth_request_set $external_store_content_disposition $upstream_http_x_content_disposition;
+
+        proxy_pass $external_store_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_redirect off;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+
+        proxy_hide_header Content-Disposition;
+        proxy_hide_header Content-Security-Policy;
+        proxy_hide_header Set-Cookie;
+        proxy_hide_header Strict-Transport-Security;
+        proxy_hide_header NEL;
+        proxy_hide_header Report-To;
+        proxy_hide_header Clear-Site-Data;
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Access-Control-Allow-Credentials;
+        proxy_hide_header x-amz-request-id;
+        proxy_hide_header x-amz-id-2;
+        proxy_hide_header x-amz-version-id;
+        proxy_hide_header x-amz-server-side-encryption;
+        proxy_hide_header x-amz-server-side-encryption-aws-kms-key-id;
+        proxy_hide_header x-amz-storage-class;
+        proxy_hide_header x-amz-replication-status;
+        proxy_hide_header x-amz-restore;
+        proxy_hide_header x-amz-expiration;
+        proxy_hide_header x-amz-website-redirect-location;
+        proxy_hide_header x-amz-object-lock-mode;
+        proxy_hide_header x-amz-object-lock-retain-until-date;
+        proxy_hide_header x-amz-object-lock-legal-hold;
+        proxy_hide_header x-amz-tagging-count;
+        proxy_hide_header x-amz-mp-parts-count;
+        proxy_hide_header x-rgw-object-type;
+
+        add_header Content-Disposition $external_store_content_disposition;
+        add_header Content-Security-Policy "sandbox; default-src 'none'";
+        add_header X-Content-Type-Options nosniff;
+
+        proxy_intercept_errors on;
+        error_page 400 401 403 405 = @forbidden;
+        error_page 404 410 = @not_found;
+        error_page 301 302 303 307 308 500 501 502 503 504 = @bad_gateway;
+    }
+
+    location @forbidden {
+        default_type text/plain;
+        return 403 "Forbidden\n";
+    }
+
+    location @not_found {
+        default_type text/plain;
+        return 404 "Not Found\n";
+    }
+
+    location @bad_gateway {
+        default_type text/plain;
+        return 502 "Bad Gateway\n";
+    }
+}

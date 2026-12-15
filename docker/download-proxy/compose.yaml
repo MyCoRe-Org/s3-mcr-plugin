@@ -1,0 +1,30 @@
+services:
+  download-proxy:
+    build: .
+    image: mcr-external-store-proxy
+    restart: unless-stopped
+    ports:
+      - "${PROXY_PORT:-127.0.0.1:8090}:8080"
+    environment:
+      RESOLVE_URL: ${RESOLVE_URL:?RESOLVE_URL is required}
+      ALLOWED_UPSTREAM: ${ALLOWED_UPSTREAM:?ALLOWED_UPSTREAM is required}
+      REAL_IP_FROM: ${REAL_IP_FROM:-172.30.0.1}
+      STATIC_HOSTS: ${STATIC_HOSTS:-}
+      RESOLVE_KEY_FILE: /run/secrets/resolve-key
+    secrets:
+      - resolve-key
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - download-proxy
+
+networks:
+  download-proxy:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          gateway: 172.30.0.1
+
+secrets:
+  resolve-key:
+    file: ./resolve-key
