@@ -23,6 +23,11 @@ jobs:
     uses: MyCoRe-Org/github-workflows/.github/workflows/maven-deploy.yml@v1
     with:
       java-version: '21'
+      docker-images: |
+        mycoreorg/mcr-external-store-proxy docker/download-proxy/
+      docker-date-tag: true
     secrets:
       MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME }}
       MAVEN_PASSWORD: ${{ secrets.MAVEN_PASSWORD }}
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
