@@ -65,8 +65,11 @@ if [ -z "${RESOLVER:-}" ]; then
             *) printf '%s ' "$address" ;;
         esac
     done)
+    [ -n "$RESOLVER" ] || fail "RESOLVER is required, no nameserver found in /etc/resolv.conf"
+    if ! awk '$4 == "00" { found = 1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null; then
+        RESOLVER="${RESOLVER}ipv6=off"
+    fi
 fi
-[ -n "$RESOLVER" ] || fail "RESOLVER is required, no nameserver found in /etc/resolv.conf"
 
 mkdir -p /etc/nginx/external-store-proxy
 : > /etc/nginx/external-store-proxy/real-ip.conf
@@ -74,6 +77,7 @@ for address in $(printf '%s' "$REAL_IP_FROM" | tr ',' ' '); do
     printf '%s' "$address" | grep -Eq '^[0-9A-Fa-f.:/]+$' || fail "REAL_IP_FROM has an invalid address: $address"
     echo "set_real_ip_from $address;" >> /etc/nginx/external-store-proxy/real-ip.conf
 done
+[ -s /etc/nginx/external-store-proxy/real-ip.conf ] || fail "REAL_IP_FROM has no address: $REAL_IP_FROM"
 echo "real_ip_header X-Forwarded-For;" >> /etc/nginx/external-store-proxy/real-ip.conf
 echo "real_ip_recursive on;" >> /etc/nginx/external-store-proxy/real-ip.conf
 

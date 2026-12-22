@@ -36,15 +36,16 @@ store, so the data does not pass the application server.
 | `REAL_IP_FROM` | addresses of the proxies in front of it, separated by comma, whose `X-Forwarded-For` is used for the limits, required |
 | `STATIC_HOSTS` | hosts of `RESOLVE_URL` and `ALLOWED_UPSTREAM` with a fixed address, e.g. `s3.example.org=192.0.2.10`, separated by comma, see [Limitations](#limitations) |
 | `RESOLVE_KEY_FILE` | file with the key for the resolve servlet, without it the application has to allow the proxy without key |
-| `RESOLVER` | name servers for the hosts of `RESOLVE_URL` and `ALLOWED_UPSTREAM`, default from `/etc/resolv.conf` |
-| `TRUSTED_CERTIFICATE` | certificates to verify `RESOLVE_URL` and the endpoint, default the system certificates |
-| `LISTEN_PORT` | port, default `8080` |
+| `RESOLVER` | name servers for the hosts of `RESOLVE_URL` and `ALLOWED_UPSTREAM`, default from `/etc/resolv.conf`, without IPv6 addresses (`ipv6=off`) if the container has no IPv6 address |
+| `TRUSTED_CERTIFICATE` | certificates to verify `RESOLVE_URL` and the endpoint, default the system certificates, another file has to be mounted into the container |
+| `LISTEN_PORT` | port in the container, default `8080`, not set by `compose.yaml` |
 | `REQUEST_RATE`, `REQUEST_BURST` | requests per client, default `20r/s` with a burst of `100` |
 | `CONNECTION_LIMIT` | connections per client, default `20` |
 
 The container does not start with missing or invalid variables. In `compose.yaml`, the key is a secret mounted at
 `/run/secrets/resolve-key`, the port is published on `PROXY_PORT` (default `127.0.0.1:8090`), and the network has
-the fixed gateway `172.30.0.1`, which is the address of a web server on the host in front of the proxy.
+the fixed gateway `172.30.0.1`, which is the address of a web server on the host in front of the proxy. The other
+variables except `LISTEN_PORT` are read from `.env`.
 
 `compose.yaml` always requires the key: the application server is reached via the network, so it does not only
 listen on the local host, which is the condition for a proxy without key. To run without key anyway, reset the
@@ -82,13 +83,19 @@ the network in `compose.override.yaml`, which Docker Compose reads together with
 services:
   download-proxy:
     networks:
-      - download-proxy
-      - application
+      download-proxy:
+        gw_priority: 1
+      application:
 networks:
   application:
     name: repository_default
     external: true
 ```
+`gw_priority` (Docker 28 and Docker Compose 2.33.1 or later) keeps `172.30.0.1` as the address of the web server on the
+host. Without it, Docker publishes the port in the network whose name comes first in the alphabet: if this is the
+network of the application, `REAL_IP_FROM` does not match and all clients share the limits. With older versions, add
+the gateway of that network to `REAL_IP_FROM`.
+
 `RESOLVE_URL` then points to the container, e.g. `http://repository-app:8080/external-store-resolve/gateway`. This also
 works with rootless Docker, where the gateway of the network is no address of the host. The names of the network and
 the container are shown by `docker network ls` and `docker ps`.
@@ -102,9 +109,9 @@ the container are shown by `docker network ls` and `docker ps`.
 - `Range` is forwarded to the store.
 - `Content-Disposition` from the resolve servlet, `Content-Security-Policy: sandbox; default-src 'none'` and
   `X-Content-Type-Options: nosniff` are set.
-- Error responses of the store are replaced: `404`, `412` and `416` keep their status, `410` becomes `404`, `400`,
-  `401`, `403` and `405` become `403`, redirects and `5xx` become `502`. Cookies and the known `x-amz-*` headers are
-  hidden, user metadata (`x-amz-meta-*`) is still forwarded.
+- Error responses of the store are replaced: `404`, `412`, `416` and `429` keep their status, `410` becomes `404`,
+  `400`, `401`, `402`, `403`, `405` and `413` become `403`, redirects and other errors become `502`. Cookies and the
+  known `x-amz-*` headers are hidden, user metadata (`x-amz-meta-*`) is still forwarded.
 - `limit_req` and `limit_conn` per client, `429` when exceeded.
 - The access log contains the path, but not the token. Rejections by `limit_req` and `limit_conn` are not logged, but
   errors, e.g. a store or resolve servlet which cannot be reached, are logged with the request line and thus the

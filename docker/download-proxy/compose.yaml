@@ -11,6 +11,11 @@ services:
       REAL_IP_FROM: ${REAL_IP_FROM:-172.30.0.1}
       STATIC_HOSTS: ${STATIC_HOSTS:-}
       RESOLVE_KEY_FILE: /run/secrets/resolve-key
+      RESOLVER: ${RESOLVER:-}
+      TRUSTED_CERTIFICATE: ${TRUSTED_CERTIFICATE:-/etc/ssl/certs/ca-certificates.crt}
+      REQUEST_RATE: ${REQUEST_RATE:-20r/s}
+      REQUEST_BURST: ${REQUEST_BURST:-100}
+      CONNECTION_LIMIT: ${CONNECTION_LIMIT:-20}
     secrets:
       - resolve-key
     security_opt:

@@ -121,11 +121,15 @@ server {
         add_header X-Content-Type-Options nosniff;
 
         proxy_intercept_errors on;
-        error_page 400 401 403 405 = @forbidden;
+        error_page 400 401 402 403 405 413 = @forbidden;
         error_page 404 410 = @not_found;
         error_page 412 = @precondition_failed;
         error_page 416 = @range_not_satisfiable;
-        error_page 301 302 303 307 308 500 501 502 503 504 = @bad_gateway;
+        error_page 429 = @too_many_requests;
+        error_page 300 301 302 303 305 307 308 = @bad_gateway;
+        error_page 406 407 408 409 411 414 415 417 421 422 423 424 425 426 428 431 451 498 = @bad_gateway;
+        error_page 500 501 502 503 504 505 506 507 508 509 510 511 = @bad_gateway;
+        error_page 520 521 522 523 524 525 526 527 529 530 = @bad_gateway;
     }
 
     location @forbidden {
@@ -146,6 +150,11 @@ server {
     location @range_not_satisfiable {
         default_type text/plain;
         return 416 "Range Not Satisfiable\n";
+    }
+
+    location @too_many_requests {
+        default_type text/plain;
+        return 429 "Too Many Requests\n";
     }
 
     location @bad_gateway {
