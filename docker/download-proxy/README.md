@@ -12,7 +12,6 @@ store, so the data does not pass the application server.
    chmod 600 resolve-key
    ```
    ```
-   MCR.ExternalStore.ResolveServlet.Disabled=false
    MCR.ExternalStore.DownloadProxy.gateway.Url=https://repository.example.org/esd
    MCR.ExternalStore.DownloadProxy.gateway.Endpoint=https://s3.example.org
    MCR.ExternalStore.DownloadProxy.gateway.DownloadToken=true
