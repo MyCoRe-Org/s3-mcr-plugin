@@ -123,6 +123,16 @@ export const getStore = (
   },
 });
 
+export const resolveArchives = (
+  baseUrl: string,
+  objectId: string,
+  derivateId: string,
+  token?: Token,
+) => fetch(`${getStoreUrl(baseUrl, objectId, derivateId)}/archives`, {
+  method: 'POST',
+  headers: getAuthorizationHeaders(token),
+});
+
 export const getStoreSettings = (
   baseUrl: string,
   objectId: string,

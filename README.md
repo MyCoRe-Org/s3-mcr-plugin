@@ -145,9 +145,9 @@ MCR.ExternalStore.s3.AllowedEndpoints=https://s3.example.org,minio.example.org:9
 An endpoint with protocol only allows this protocol, an endpoint without protocol allows `http` and `https`.
 The property applies to all stores with the S3 provider.
 Existing stores keep working until their settings are replaced.
-The integrity check compares the indexed checksums with the checksums the endpoint reports.
+The integrity check compares the indexed ETags with the ETags the endpoint reports.
 A user who can edit a store can replace its settings, so without restricted endpoints, the store could be moved to an
-endpoint which reports the indexed checksums for other content.
+endpoint which reports the indexed ETags for other content.
 
 ### Configure further proxies
 Further download proxies are configured by id, the proxy has to forward the path and query of a download url to the
@@ -159,6 +159,26 @@ MCR.ExternalStore.DownloadProxy.campus.Url=https://proxy.example.org/s3
 ```
 Stores which were created with the former settings `useDownloadProxy` and `customDownloadProxyUrl` keep working.
 They use `internal`, or `custom` with an individual proxy url, which cannot be set anymore.
+
+An endpoint binds a proxy to the endpoint of its stores: a download url is only routed through the proxy if it starts
+with the endpoint, for stores with virtual-hosted-style access this is the host of the bucket. The proxy cannot be set
+for a store of another endpoint. If the endpoint changes afterwards, the download urls of the store get `503`.
+```
+MCR.ExternalStore.DownloadProxy.campus.Endpoint=https://s3.example.org
+```
+
+### Stream through a proxy with download token
+The proxy servlet streams every download through the application server. A proxy with download token, e.g. nginx with
+`auth_request`, streams the files itself and asks the application for each request, so the permissions stay in the
+application and the data does not pass the application server. It needs an endpoint and a key:
+```
+MCR.ExternalStore.DownloadProxy.gateway.Url=https://download.example.org
+MCR.ExternalStore.DownloadProxy.gateway.Endpoint=https://s3.example.org
+MCR.ExternalStore.DownloadProxy.gateway.DownloadToken=true
+MCR.ExternalStore.DownloadProxy.gateway.ResolveKey=<key>
+```
+The interface for such a proxy, the keys and what a proxy has to do are described in
+[docs/download-proxy.md](docs/download-proxy.md).
 
 
 ## REST API
@@ -180,6 +200,7 @@ Besides the permissions on object and derivate, the REST API checks the rules of
 | `POST` | `/objects/{mcrid}/external`                            | creates a store as new derivate, responds with `201` and its location |
 | `GET`  | `/external/download-proxies`                           | lists the download proxies the stores can use                        |
 | `GET`  | `/objects/{mcrid}/derivates/{derid}/external`          | returns the type, the status of the index and the download proxy     |
+| `POST` | `.../external/archives`                                | resolves the archives again by a job, responds with `202`            |
 | `GET`  | `/objects/{mcrid}/derivates/{derid}/external/settings` | returns the settings without secrets                                 |
 | `PUT`  | `/objects/{mcrid}/derivates/{derid}/external/settings` | replaces the settings, the file infos are kept                       |
 | `GET`  | `.../external/download-proxy`                          | returns the download proxy                                           |
@@ -199,7 +220,17 @@ The `indexStatus` of a store is `PENDING` while the job is running or will be re
 While a store is pending, its listing may be empty or outdated.
 The settings can only be replaced if the store is ready, otherwise the request is rejected with `409`.
 The file infos are not changed afterwards, they ensure the integrity of the files.
+The `etag` of a file is the ETag the store reported when the file infos were created.
+It only serves to detect changed files and is not a checksum to verify downloads, e.g. the ETag of a multipart upload in S3 is not the MD5 of the file.
 A failed store can be deleted and created again.
+
+Archives are resolved by a job of their own after the file infos have been created, so the other files can already be listed and downloaded.
+Its status is returned as `archiveIndexStatus` like the `indexStatus`.
+The entries of the archives are replaced when the job has finished.
+Users who can manage the store can start the job again with `archives`, e.g. after `MCR.ExternalStore.Service.ResolveArchives.MaxFileSize` has been changed.
+While the archives are resolved, the settings cannot be replaced and the job cannot be started again.
+If the job has been started twice anyway, the newer job is skipped.
+An archive that cannot be read and an entry whose path exists already are skipped with a warning in the log, the other archives are resolved nevertheless.
 
 The settings are read and written in the same form, which is described per store type by
 `MCR.ExternalStore.<type>.Settings.Class`. Unknown settings are rejected with `400`.
@@ -215,7 +246,7 @@ the client is redirected (`303`) to the download url of the file.
 Archives are listed if JSON is the preferred media type in the `Accept` header, otherwise they are downloaded.
 Before a download, the file is compared with the indexed file. If it differs, the download is rejected with `409` and the file has to be restored in the store.
 Files larger than `MCR.ExternalStore.MaxDownloadSize` are rejected with `403`.
-Listings are paged with the query parameters `offset` and `limit`, the total count is returned in the header `X-Total-Count`.
+Listings are ordered by name and paged with the query parameters `offset` and `limit`, the total count is returned in the header `X-Total-Count`.
 
 The `message` and `detail` of an error are also returned in the headers `X-Error-Message` and `X-Error-Detail`.
 If a store is not available with the given settings, the reason is not returned, but logged.

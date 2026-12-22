@@ -35,14 +35,14 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  * @param parentPath parent path
  * @param isDirectory is directory
  * @param size size
- * @param checksum checksum
+ * @param etag ETag of the file in the store, not a checksum to verify downloads
  * @param lastModified last modified
  * @param flags list over file flag elements
  * @param capabilities list over file capability elements
  */
 public record MCRExternalStoreFileInfoDto(@JsonProperty("name") String name,
     @JsonProperty("parentPath") String parentPath, @JsonProperty("isDirectory") boolean isDirectory,
-    @JsonProperty("size") Long size, @JsonProperty("checksum") String checksum,
+    @JsonProperty("size") Long size, @JsonProperty("etag") String etag,
     @JsonProperty("lastModified") @JsonFormat(shape = JsonFormat.Shape.STRING,
         pattern = MCRRestUtils.JSON_DATE_FORMAT, timezone = "UTC") Date lastModified,
     @JsonProperty("flags") Set<FileFlag> flags,

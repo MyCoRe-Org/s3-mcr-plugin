@@ -64,7 +64,7 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
 });
 
-const commandOf = (wrapper: Wrapper<Vue>) => (wrapper.find('input[readonly]').element as HTMLInputElement).value;
+const commandOf = (wrapper: Wrapper<Vue>) => (wrapper.find('[readonly]').element as HTMLInputElement).value;
 
 describe('FileBrowserDerivate', () => {
   it('lists the files of the store', async () => {
@@ -102,7 +102,7 @@ describe('FileBrowserDerivate', () => {
     await wrapper.find('tbody a[aria-label]').trigger('click');
     await flush();
     expect(openMock).toHaveBeenCalledWith('https://s3.example.org/a.zip?sig=1');
-    expect(wrapper.find('input[readonly]').exists()).toBe(false);
+    expect(wrapper.find('[readonly]').exists()).toBe(false);
   });
 
   it('recommends a command with the contents url for large guest readable files', async () => {
@@ -115,7 +115,7 @@ describe('FileBrowserDerivate', () => {
     expect(commandOf(wrapper)).toBe(command);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(openMock).not.toHaveBeenCalled();
-    await wrapper.find('.input-group-append button').trigger('click');
+    await wrapper.find('.mcr-fb-command-copy').trigger('click');
     await flush();
     expect(writeText).toHaveBeenCalledWith(command);
   });
@@ -153,5 +153,38 @@ describe('FileBrowserDerivate', () => {
     expect(tabs).toHaveLength(2);
     await tabs.at(1).trigger('click');
     expect(commandOf(wrapper)).toMatch(/^curl\.exe -L -C - -o 'a\.zip' 'https:\/\/example\.org\/api\//);
+  });
+
+  it('shows the command in one line on wide screens', async () => {
+    fetchMock.mockResolvedValue(fakeResponse([LARGE_FILE]));
+    const wrapper = await mountBrowser(true);
+    await wrapper.find('tbody a[aria-label]').trigger('click');
+    await flush();
+    expect(wrapper.find('input[readonly]').exists()).toBe(true);
+    expect(wrapper.find('.input-group-append .mcr-fb-command-copy').exists()).toBe(true);
+    expect(wrapper.find('.nav-tabs').classes()).not.toContain('nav-fill');
+  });
+
+  it('wraps the command on small screens', async () => {
+    const listeners: ((event: { matches: boolean }) => void)[] = [];
+    window.matchMedia = jest.fn().mockReturnValue({
+      matches: true,
+      addEventListener: (type: string, listener: (event: { matches: boolean }) => void) => {
+        listeners.push(listener);
+      },
+      removeEventListener: jest.fn(),
+    });
+    fetchMock.mockResolvedValue(fakeResponse([LARGE_FILE]));
+    const wrapper = await mountBrowser(true);
+    await wrapper.find('tbody a[aria-label]').trigger('click');
+    await flush();
+    expect(window.matchMedia).toHaveBeenCalledWith('(max-width: 575.98px)');
+    expect(wrapper.find('textarea[readonly]').exists()).toBe(true);
+    expect(wrapper.find('.nav-tabs').classes()).toContain('nav-fill');
+    listeners.forEach((listener) => listener({ matches: false }));
+    await flush();
+    expect(wrapper.find('input[readonly]').exists()).toBe(true);
+    wrapper.destroy();
+    delete (window as { matchMedia?: unknown }).matchMedia;
   });
 });

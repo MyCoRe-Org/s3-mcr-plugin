@@ -23,8 +23,10 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.file.Files;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -33,6 +35,8 @@ import org.mycore.common.MCRSessionMgr;
 import org.mycore.common.MCRStoreTestCase;
 import org.mycore.common.MCRUserInformation;
 import org.mycore.common.config.MCRConfiguration2;
+import org.mycore.common.events.MCREvent;
+import org.mycore.common.events.MCREventManager;
 import org.mycore.datamodel.metadata.MCRMetaClassification;
 import org.mycore.datamodel.metadata.MCRMetaLangText;
 import org.mycore.datamodel.metadata.MCRMetaLinkID;
@@ -41,8 +45,14 @@ import org.mycore.datamodel.metadata.MCRObjectID;
 import org.mycore.datamodel.niofs.MCRPath;
 import org.mycore.externalstore.exception.MCRExternalStoreNotExistsException;
 import org.mycore.externalstore.exception.MCRExternalStoreUnavailableException;
+import org.mycore.externalstore.index.MCRExternalStoreInfoIndex;
+import org.mycore.externalstore.index.MCRExternalStoreInfoIndexManager;
+import org.mycore.externalstore.model.MCRExternalStoreArchiveInfo;
 import org.mycore.externalstore.model.MCRExternalStoreFileInfo;
+import org.mycore.externalstore.model.MCRExternalStoreFileInfo.FileFlag;
+import org.mycore.externalstore.model.MCRExternalStoreIndexStatus;
 import org.mycore.externalstore.rest.MCRExternalStoreTestProvider;
+import org.mycore.services.queuedjob.MCRJob;
 import org.mycore.services.queuedjob.MCRJobQueue;
 import org.mycore.services.queuedjob.MCRJobQueueManager;
 import org.mycore.services.queuedjob.MCRJobQueueTestAccess;
@@ -212,7 +222,50 @@ public class MCRExternalStoreServiceTest extends MCRStoreTestCase {
     public void testCreateStoreInfo() throws Exception {
         MCRExternalStoreService.createStoreInfo(derivateId);
         assertTrue(Files.exists(getPath(MCRExternalStoreService.FILE_INFOS_FILENAME)));
+        assertFalse(Files.exists(getPath(MCRExternalStoreService.ARCHIVE_INFOS_FILENAME)));
+        assertEquals(MCRExternalStoreIndexStatus.PENDING, MCRExternalStoreService.getArchiveIndexStatus(derivateId));
+        MCRExternalStoreService.resolveArchives(derivateId);
         assertTrue(Files.exists(getPath(MCRExternalStoreService.ARCHIVE_INFOS_FILENAME)));
+    }
+
+    @Test
+    public void testSaveArchiveInfos_replacesIndexedEntries() throws Exception {
+        final MCRExternalStoreEventHandler eventHandler = new MCRExternalStoreEventHandler();
+        MCREventManager.getInstance().addEventHandler(MCREvent.ObjectType.PATH, eventHandler);
+        try {
+            MCRExternalStoreService.createStoreInfo(derivateId);
+            MCRExternalStoreService.saveArchiveInfos(derivateId,
+                List.of(new MCRExternalStoreArchiveInfo("file.txt", List.of(entry("a.txt")))));
+            assertEquals(Set.of(FileFlag.ARCHIVE), getIndex().findFileInfo(derivateId, "file.txt").get().flags());
+            assertEquals(List.of("a.txt"), listEntries());
+            MCRExternalStoreService.saveArchiveInfos(derivateId,
+                List.of(new MCRExternalStoreArchiveInfo("file.txt", List.of(entry("b.txt")))));
+            assertEquals(List.of("b.txt"), listEntries());
+        } finally {
+            MCREventManager.getInstance().removeEventHandler(MCREvent.ObjectType.PATH, eventHandler);
+        }
+    }
+
+    @Test
+    public void testResolveArchivesJob_olderJobPending() throws Exception {
+        MCRExternalStoreService.createStoreInfo(derivateId);
+        MCRExternalStoreService.enqueueResolveArchivesJob(derivateId);
+        final List<MCRJob> jobs = MCRJobQueueManager.getInstance().getJobDAO().getJobs(
+            MCRExternalStoreResolveArchivesJobAction.class,
+            MCRExternalStoreResolveArchivesJobAction.getParameters(derivateId), null, null, null);
+        assertEquals(2, jobs.size());
+        new MCRExternalStoreResolveArchivesJobAction(jobs.get(1)).execute();
+        assertFalse(Files.exists(getPath(MCRExternalStoreService.ARCHIVE_INFOS_FILENAME)));
+        new MCRExternalStoreResolveArchivesJobAction(jobs.get(0)).execute();
+        assertTrue(Files.exists(getPath(MCRExternalStoreService.ARCHIVE_INFOS_FILENAME)));
+    }
+
+    @Test
+    public void testResolveArchivesJob_deletedStore() throws Exception {
+        MCRMetadataManager.deleteMCRDerivate(derivateId);
+        new MCRExternalStoreResolveArchivesJobAction(MCRExternalStoreResolveArchivesJobAction.createJob(derivateId))
+            .execute();
+        assertFalse(MCRMetadataManager.exists(derivateId));
     }
 
     @Test
@@ -220,6 +273,19 @@ public class MCRExternalStoreServiceTest extends MCRStoreTestCase {
         MCRMetadataManager.deleteMCRDerivate(derivateId);
         new MCRExternalStoreCreateInfoJobAction(MCRExternalStoreCreateInfoJobAction.createJob(derivateId)).execute();
         assertFalse(MCRMetadataManager.exists(derivateId));
+    }
+
+    private static MCRExternalStoreInfoIndex getIndex() {
+        return MCRExternalStoreInfoIndexManager.getInfoIndex();
+    }
+
+    private List<String> listEntries() {
+        return getIndex().listFileInfos(derivateId, "file.txt").stream().map(MCRExternalStoreFileInfo::name).toList();
+    }
+
+    private static MCRExternalStoreFileInfo entry(String name) {
+        return new MCRExternalStoreFileInfo.Builder(name, "file.txt").size(1L)
+            .flags(EnumSet.of(FileFlag.ARCHIVE_ENTRY)).build();
     }
 
     private MCRPath getPath(String fileName) {

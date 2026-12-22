@@ -32,7 +32,7 @@ export type FileInfo = {
   parentPath: string,
   size?: number,
   lastModified?: string,
-  checksum?: string,
+  etag?: string,
   isDirectory: boolean,
   capabilities: FileCapability[],
   flags: FileFlag[],
@@ -48,6 +48,8 @@ export enum IndexStatus {
 export type StoreInfo = {
   type: string;
   indexStatus: IndexStatus;
+  archiveIndexStatus: IndexStatus;
+  resolveArchivesEnabled: boolean;
   downloadProxy: string | null;
 };
 

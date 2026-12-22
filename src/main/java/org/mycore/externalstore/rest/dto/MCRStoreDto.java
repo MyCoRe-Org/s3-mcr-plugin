@@ -27,9 +27,13 @@ import com.fasterxml.jackson.annotation.JsonProperty;
  *
  * @param type store type
  * @param indexStatus status of the file infos and the index of the store
+ * @param archiveIndexStatus status of the archive entries of the store
+ * @param resolveArchivesEnabled whether archives are resolved
  * @param downloadProxy id of the download proxy or null, only for users with write permission
  */
 public record MCRStoreDto(@JsonProperty("type") String type,
     @JsonProperty("indexStatus") MCRExternalStoreIndexStatus indexStatus,
+    @JsonProperty("archiveIndexStatus") MCRExternalStoreIndexStatus archiveIndexStatus,
+    @JsonProperty("resolveArchivesEnabled") boolean resolveArchivesEnabled,
     @JsonProperty("downloadProxy") String downloadProxy) {
 }

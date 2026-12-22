@@ -1,0 +1,139 @@
+#!/bin/sh
+
+fail() {
+    echo "external-store-proxy: $1" >&2
+    exit 1
+}
+
+strip_slash() {
+    printf '%s' "$1" | sed 's|/*$||'
+}
+
+url_authority() {
+    authority=${1#*://}
+    printf '%s' "${authority%%/*}"
+}
+
+url_host() {
+    authority=$(url_authority "$1")
+    printf '%s' "${authority%%:*}" | tr 'A-Z' 'a-z'
+}
+
+url_default_port() {
+    case "$1" in
+        https://*) echo 443 ;;
+        *) echo 80 ;;
+    esac
+}
+
+url_port() {
+    authority=$(url_authority "$1")
+    case "$authority" in
+        *:*) printf '%s' "${authority##*:}" ;;
+        *) url_default_port "$1" ;;
+    esac
+}
+
+url_host_header() {
+    authority=$(url_authority "$1")
+    default_port=$(url_default_port "$1")
+    printf '%s' "${authority%:$default_port}"
+}
+
+replace_authority() {
+    rest=${1#*://}
+    case "$rest" in
+        */*) printf '%s://%s/%s' "${1%%://*}" "$2" "${rest#*/}" ;;
+        *) printf '%s://%s' "${1%%://*}" "$2" ;;
+    esac
+}
+
+write_upstream() {
+    printf 'upstream %s {\n    server %s:%s;\n}\n' "$1" "$2" "$(url_port "$3")" \
+        >> /etc/nginx/external-store-proxy/static-hosts.conf
+}
+
+[ -n "${RESOLVE_URL:-}" ] \
+    || fail "RESOLVE_URL is required, e.g. https://repository.example.org/external-store-resolve/<proxy id>"
+[ -n "${ALLOWED_UPSTREAM:-}" ] || fail "ALLOWED_UPSTREAM is required, e.g. https://s3.example.org"
+[ -n "${REAL_IP_FROM:-}" ] \
+    || fail "REAL_IP_FROM is required, the addresses of the proxies in front of it, e.g. 127.0.0.1"
+
+RESOLVE_URL=$(strip_slash "$RESOLVE_URL")
+ALLOWED_UPSTREAM=$(strip_slash "$ALLOWED_UPSTREAM")
+
+printf '%s' "$RESOLVE_URL" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%/-]*)?$' \
+    || fail "RESOLVE_URL is no valid url: $RESOLVE_URL"
+printf '%s' "$ALLOWED_UPSTREAM" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~%-]+)*$' \
+    || fail "ALLOWED_UPSTREAM is no valid url: $ALLOWED_UPSTREAM"
+printf '%s' "$LISTEN_PORT" | grep -Eq '^[0-9]+$' || fail "LISTEN_PORT is no port: $LISTEN_PORT"
+[ "$LISTEN_PORT" != 8081 ] || fail "LISTEN_PORT 8081 is used internally"
+printf '%s' "$REQUEST_RATE" | grep -Eq '^[0-9]+r/[sm]$' || fail "REQUEST_RATE is no rate like 20r/s: $REQUEST_RATE"
+printf '%s' "$REQUEST_BURST" | grep -Eq '^[0-9]+$' || fail "REQUEST_BURST is no number: $REQUEST_BURST"
+printf '%s' "$CONNECTION_LIMIT" | grep -Eq '^[0-9]+$' || fail "CONNECTION_LIMIT is no number: $CONNECTION_LIMIT"
+[ -r "$TRUSTED_CERTIFICATE" ] || fail "TRUSTED_CERTIFICATE is not readable: $TRUSTED_CERTIFICATE"
+
+ALLOWED_UPSTREAM_REGEX=$(printf '%s' "$ALLOWED_UPSTREAM" | sed 's/[].[\\*^$()+?{}|]/\\&/g')
+
+RESOLVE_KEY=""
+if [ -z "${RESOLVE_KEY_FILE:-}" ]; then
+    echo "external-store-proxy: RESOLVE_KEY_FILE is not set, the application has to allow the proxy without key" >&2
+else
+    [ -r "$RESOLVE_KEY_FILE" ] || fail "RESOLVE_KEY_FILE is not readable: $RESOLVE_KEY_FILE"
+    RESOLVE_KEY=$(tr -d '\r\n' < "$RESOLVE_KEY_FILE")
+    printf '%s' "$RESOLVE_KEY" | grep -Eq '^[A-Za-z0-9._~+/=-]+$' \
+        || fail "RESOLVE_KEY_FILE has to contain one key of the characters A-Z a-z 0-9 . _ ~ + / = -"
+fi
+
+if [ -z "${RESOLVER:-}" ]; then
+    RESOLVER=$(awk '/^nameserver/ { print $2 }' /etc/resolv.conf | while read -r address; do
+        case "$address" in
+            *:*) printf '[%s] ' "$address" ;;
+            *) printf '%s ' "$address" ;;
+        esac
+    done)
+    [ -n "$RESOLVER" ] || fail "RESOLVER is required, no nameserver found in /etc/resolv.conf"
+    if ! awk '$4 == "00" { found = 1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null; then
+        RESOLVER="${RESOLVER}ipv6=off"
+    fi
+fi
+
+mkdir -p /etc/nginx/external-store-proxy
+: > /etc/nginx/external-store-proxy/real-ip.conf
+for address in $(printf '%s' "$REAL_IP_FROM" | tr ',' ' '); do
+    printf '%s' "$address" | grep -Eq '^[0-9A-Fa-f.:/]+$' || fail "REAL_IP_FROM has an invalid address: $address"
+    echo "set_real_ip_from $address;" >> /etc/nginx/external-store-proxy/real-ip.conf
+done
+[ -s /etc/nginx/external-store-proxy/real-ip.conf ] || fail "REAL_IP_FROM has no address: $REAL_IP_FROM"
+echo "real_ip_header X-Forwarded-For;" >> /etc/nginx/external-store-proxy/real-ip.conf
+echo "real_ip_recursive on;" >> /etc/nginx/external-store-proxy/real-ip.conf
+
+RESOLVE_TARGET=$RESOLVE_URL
+RESOLVE_HOST=$(url_host_header "$RESOLVE_URL")
+UPSTREAM_TARGET=$ALLOWED_UPSTREAM
+UPSTREAM_HOST=$(url_host_header "$ALLOWED_UPSTREAM")
+: > /etc/nginx/external-store-proxy/static-hosts.conf
+for entry in $(printf '%s' "${STATIC_HOSTS:-}" | tr ',' ' '); do
+    static_host=$(printf '%s' "${entry%%=*}" | tr 'A-Z' 'a-z')
+    static_address=${entry#*=}
+    printf '%s' "$static_host" | grep -Eq '^[a-z0-9.-]+$' \
+        || fail "STATIC_HOSTS has an invalid entry, expected host=address: $entry"
+    printf '%s' "$static_address" | grep -Eq '^([0-9]{1,3}(\.[0-9]{1,3}){3}|\[[0-9A-Fa-f:]+\])$' \
+        || fail "STATIC_HOSTS has an invalid address: $entry"
+    static_used=""
+    if [ "$(url_host "$ALLOWED_UPSTREAM")" = "$static_host" ]; then
+        write_upstream external_store_endpoint "$static_address" "$ALLOWED_UPSTREAM"
+        UPSTREAM_TARGET=$(replace_authority "$ALLOWED_UPSTREAM" external_store_endpoint)
+        static_used=1
+    fi
+    if [ "$(url_host "$RESOLVE_URL")" = "$static_host" ]; then
+        write_upstream external_store_application "$static_address" "$RESOLVE_URL"
+        RESOLVE_TARGET=$(replace_authority "$RESOLVE_URL" external_store_application)
+        static_used=1
+    fi
+    [ -n "$static_used" ] || fail "STATIC_HOSTS has no host of RESOLVE_URL or ALLOWED_UPSTREAM: $static_host"
+done
+
+export RESOLVE_TARGET RESOLVE_HOST ALLOWED_UPSTREAM_REGEX UPSTREAM_TARGET UPSTREAM_HOST RESOLVE_KEY RESOLVER LISTEN_PORT \
+    REQUEST_RATE REQUEST_BURST CONNECTION_LIMIT TRUSTED_CERTIFICATE
+export NGINX_ENVSUBST_FILTER='^(RESOLVE_TARGET|RESOLVE_HOST|ALLOWED_UPSTREAM_REGEX|UPSTREAM_TARGET|UPSTREAM_HOST|RESOLVE_KEY|RESOLVER|LISTEN_PORT|REQUEST_RATE|REQUEST_BURST|CONNECTION_LIMIT|TRUSTED_CERTIFICATE)$'

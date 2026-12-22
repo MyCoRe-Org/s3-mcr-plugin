@@ -22,6 +22,7 @@ import {
   getCurlCommand,
   getErrorMessage,
   listDirectory,
+  resolveArchives,
   updateDownloadProxy,
   updateStoreSettings,
 } from '@/api/Client';
@@ -111,5 +112,14 @@ describe('Client', () => {
   it('builds a curl command for PowerShell', () => {
     expect(getCurlCommand('https://example.org/esp/x?token=a&b', "it's.zip", false, 'powershell'))
       .toBe("curl.exe -C - -o 'it''s.zip' 'https://example.org/esp/x?token=a&b'");
+  });
+
+  it('resolves the archives of a store', async () => {
+    await resolveArchives(BASE_URL, 'mir_mods_00000001', 'mir_derivate_00000001', TOKEN);
+    const [url, init] = lastRequest();
+    expect(url).toBe('https://example.org/mir/api/v2/objects/mir_mods_00000001/derivates/mir_derivate_00000001'
+      + '/external/archives');
+    expect(init.method).toBe('POST');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer abc');
   });
 });

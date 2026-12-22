@@ -55,6 +55,14 @@
                   {{ i18n.settings }}
                 </b-dropdown-item>
                 <b-dropdown-item
+                  v-if="derivate.canManage"
+                  v-b-tooltip.hover.left="resolveArchivesHint(derivate.id)"
+                  class="mcr-fb-resolve-archives"
+                  :disabled="!canResolveArchives(derivate.id)"
+                  v-on:click="openDialog(derivate, 'mcr-fb-resolve-archives')">
+                  {{ i18n.resolveArchives }}
+                </b-dropdown-item>
+                <b-dropdown-item
                   v-if="derivate.canEdit"
                   :href="`${baseUrl}editor/editor-derivate.xed?derivateid=${derivate.id}`">
                   {{ i18n.manageDerivate }}
@@ -73,11 +81,37 @@
           v-show="!collapsed[derivate.id]"
           :id="`mcr-fb-${derivate.id}-files`"
           class="file_box_files">
-          <b-alert :show="indexStatuses[derivate.id] === 'PENDING'" variant="info" class="m-2">
-            <b-spinner small class="mr-2" />{{ i18n.indexPending }}
+          <b-alert
+            :show="indexStatuses[derivate.id] === 'PENDING'"
+            variant="info"
+            class="mcr-fb-status d-flex align-items-center small">
+            <b-spinner small class="mr-2 flex-shrink-0" /><span>{{ i18n.indexPending }}</span>
           </b-alert>
-          <b-alert :show="indexStatuses[derivate.id] === 'FAILED'" variant="danger" class="m-2">
+          <b-alert
+            :show="indexStatuses[derivate.id] === 'FAILED'"
+            variant="danger"
+            class="mcr-fb-status small">
             {{ i18n.indexFailed }}
+          </b-alert>
+          <b-alert
+            :show="isArchivesPending(derivate.id)"
+            variant="info"
+            class="mcr-fb-status d-flex align-items-center small">
+            <b-spinner small class="mr-2 flex-shrink-0" /><span>{{ i18n.archivesPending }}</span>
+          </b-alert>
+          <b-alert
+            :show="archiveStatuses[derivate.id] === 'FAILED'"
+            variant="warning"
+            class="mcr-fb-status small">
+            {{ i18n.archivesFailed }}
+          </b-alert>
+          <b-alert
+            :show="actionErrors[derivate.id] !== undefined"
+            variant="danger"
+            class="mcr-fb-status small"
+            dismissible
+            v-on:dismissed="$delete(actionErrors, derivate.id)">
+            {{ i18n.resolveArchivesError }} {{ actionErrors[derivate.id] }}
           </b-alert>
           <file-browser-derivate
             :key="`${derivate.id}-${reloadKeys[derivate.id] || 0}`"
@@ -114,7 +148,24 @@
       :object-id="objectId"
       :derivate-id="current.id"
       :title="current.title"
+      :index-status="indexStatuses[current.id]"
+      :archive-index-status="archiveStatuses[current.id]"
       :token="authToken" />
+
+    <b-modal
+      v-if="current !== null && current.canManage"
+      id="mcr-fb-resolve-archives"
+      :title="i18n.resolveArchives">
+      <p>{{ i18n.resolveArchivesModal }}</p>
+      <p>{{ i18n.resolveArchivesModalHint }}</p>
+      <p class="font-weight-bold mb-0">{{ current.title }}</p>
+      <template #modal-footer="{ cancel }">
+        <b-button variant="secondary" v-on:click="cancel()">{{ i18n.cancel }}</b-button>
+        <b-button variant="primary" v-on:click="confirmResolveArchives">
+          {{ i18n.resolveArchives }}
+        </b-button>
+      </template>
+    </b-modal>
 
     <b-modal
       v-if="current !== null && current.canDelete"
@@ -145,6 +196,7 @@ import {
   BModal,
   BSpinner,
   VBModal,
+  VBTooltip,
 } from 'bootstrap-vue';
 import FileBrowserDerivate from '@/components/FileBrowserDerivate.vue';
 import StoreCreateDialog from '@/components/StoreCreateDialog.vue';
@@ -161,6 +213,7 @@ import {
   getErrorMessage,
   getStore,
   loadToken,
+  resolveArchives,
 } from '@/api/Client';
 
 const INDEX_POLL_INTERVAL = 5000;
@@ -181,6 +234,7 @@ const INDEX_POLL_MAX_INTERVAL = 60000;
   },
   directives: {
     'b-modal': VBModal,
+    'b-tooltip': VBTooltip,
   },
 })
 export default class FileBrowser extends Vue {
@@ -203,6 +257,14 @@ export default class FileBrowser extends Vue {
   current: StoreDerivate | null = null;
 
   indexStatuses: Record<string, IndexStatus> = {};
+
+  archiveStatuses: Record<string, IndexStatus> = {};
+
+  resolveArchivesEnabled: Record<string, boolean> = {};
+
+  actionErrors: Record<string, string> = {};
+
+  resolvingArchives: Record<string, boolean> = {};
 
   token: Token | null = null;
 
@@ -237,6 +299,14 @@ export default class FileBrowser extends Vue {
     deleteBucketModal: '',
     indexPending: '',
     indexFailed: '',
+    archivesPending: '',
+    archivesFailed: '',
+    resolveArchives: '',
+    resolveArchivesModal: '',
+    resolveArchivesModalHint: '',
+    resolveArchivesPending: '',
+    resolveArchivesDisabled: '',
+    resolveArchivesError: '',
     noStores: '',
     cancel: '',
   };
@@ -289,13 +359,19 @@ export default class FileBrowser extends Vue {
     const responses = await Promise.all(derivates
       .map((derivate) => getStore(this.baseUrl, this.objectId, derivate.id, this.authToken)));
     const indexStatuses: Record<string, IndexStatus> = {};
+    const archiveStatuses: Record<string, IndexStatus> = {};
+    const resolveArchivesEnabled: Record<string, boolean> = {};
     await Promise.all(responses.map(async (response, i) => {
       if (response.ok) {
         const store: StoreInfo = await response.json();
         indexStatuses[derivates[i].id] = store.indexStatus;
+        archiveStatuses[derivates[i].id] = store.archiveIndexStatus;
+        resolveArchivesEnabled[derivates[i].id] = store.resolveArchivesEnabled !== false;
       }
     }));
     this.indexStatuses = indexStatuses;
+    this.archiveStatuses = archiveStatuses;
+    this.resolveArchivesEnabled = resolveArchivesEnabled;
     this.storeDerivates = derivates.filter((derivate, i) => responses[i].status !== 404);
     this.current = this.storeDerivates.length > 0 ? this.storeDerivates[0] : null;
     this.injectCreateAction();
@@ -312,8 +388,7 @@ export default class FileBrowser extends Vue {
   }
 
   schedulePoll(): void {
-    const pending = Object.keys(this.indexStatuses)
-      .filter((id) => this.indexStatuses[id] === IndexStatus.PENDING);
+    const pending = Object.keys(this.indexStatuses).filter((id) => this.isPending(id));
     if (this.destroyed || pending.length === 0) {
       return;
     }
@@ -340,13 +415,75 @@ export default class FileBrowser extends Vue {
         failed = true;
       } else {
         const store: StoreInfo = await response.json();
-        if (store.indexStatus !== IndexStatus.PENDING) {
-          this.$set(this.indexStatuses, pending[i], store.indexStatus);
+        const changed = store.indexStatus !== this.indexStatuses[pending[i]]
+          || store.archiveIndexStatus !== this.archiveStatuses[pending[i]];
+        this.$set(this.indexStatuses, pending[i], store.indexStatus);
+        this.$set(this.archiveStatuses, pending[i], store.archiveIndexStatus);
+        if (changed) {
           this.$set(this.reloadKeys, pending[i], (this.reloadKeys[pending[i]] ?? 0) + 1);
         }
       }
     }));
     this.pollFailures = failed ? this.pollFailures + 1 : 0;
+  }
+
+  isPending(id: string): boolean {
+    return this.indexStatuses[id] === IndexStatus.PENDING
+      || this.archiveStatuses[id] === IndexStatus.PENDING;
+  }
+
+  isArchivesPending(id: string): boolean {
+    return this.indexStatuses[id] === IndexStatus.READY
+      && this.archiveStatuses[id] === IndexStatus.PENDING;
+  }
+
+  canResolveArchives(id: string): boolean {
+    return this.resolveArchivesEnabled[id] !== false && !this.isPending(id)
+      && this.resolvingArchives[id] !== true;
+  }
+
+  resolveArchivesHint(id: string): string {
+    if (this.resolveArchivesEnabled[id] === false) {
+      return this.i18n.resolveArchivesDisabled;
+    }
+    return this.isPending(id) ? this.i18n.resolveArchivesPending : '';
+  }
+
+  async confirmResolveArchives(): Promise<void> {
+    this.$root.$emit('bv::hide::modal', 'mcr-fb-resolve-archives');
+    if (this.current !== null) {
+      await this.startResolveArchives(this.current);
+    }
+  }
+
+  async startResolveArchives(derivate: StoreDerivate): Promise<void> {
+    if (this.resolvingArchives[derivate.id] === true) {
+      return;
+    }
+    this.$set(this.resolvingArchives, derivate.id, true);
+    this.$delete(this.actionErrors, derivate.id);
+    try {
+      const response = await resolveArchives(
+        this.baseUrl,
+        this.objectId,
+        derivate.id,
+        this.authToken,
+      );
+      if (!response.ok) {
+        this.$set(this.actionErrors, derivate.id, await getErrorMessage(response));
+        return;
+      }
+    } catch (e) {
+      this.$set(this.actionErrors, derivate.id, String(e));
+      return;
+    } finally {
+      this.$delete(this.resolvingArchives, derivate.id);
+    }
+    const wasPolling = Object.keys(this.indexStatuses).some((id) => this.isPending(id));
+    this.$set(this.archiveStatuses, derivate.id, IndexStatus.PENDING);
+    if (!wasPolling) {
+      this.schedulePoll();
+    }
   }
 
   reload(): void {
@@ -393,5 +530,18 @@ export default class FileBrowser extends Vue {
 
 .mcr-file-browser .b-dropdown .dropdown-menu:focus {
   outline: none;
+}
+
+.mcr-file-browser .alert.mcr-fb-status {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+}
+
+.mcr-file-browser .alert-dismissible.mcr-fb-status {
+  padding-right: 3rem;
+}
+
+.mcr-file-browser .alert-dismissible.mcr-fb-status .close {
+  padding: 0.5rem 0.75rem;
 }
 </style>
