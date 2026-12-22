@@ -32,7 +32,7 @@ export type FileInfo = {
   parentPath: string,
   size?: number,
   lastModified?: string,
-  checksum?: string,
+  etag?: string,
   isDirectory: boolean,
   capabilities: FileCapability[],
   flags: FileFlag[],

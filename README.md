@@ -145,9 +145,9 @@ MCR.ExternalStore.s3.AllowedEndpoints=https://s3.example.org,minio.example.org:9
 An endpoint with protocol only allows this protocol, an endpoint without protocol allows `http` and `https`.
 The property applies to all stores with the S3 provider.
 Existing stores keep working until their settings are replaced.
-The integrity check compares the indexed checksums with the checksums the endpoint reports.
+The integrity check compares the indexed ETags with the ETags the endpoint reports.
 A user who can edit a store can replace its settings, so without restricted endpoints, the store could be moved to an
-endpoint which reports the indexed checksums for other content.
+endpoint which reports the indexed ETags for other content.
 
 ### Configure further proxies
 Further download proxies are configured by id, the proxy has to forward the path and query of a download url to the
@@ -220,6 +220,8 @@ The `indexStatus` of a store is `PENDING` while the job is running or will be re
 While a store is pending, its listing may be empty or outdated.
 The settings can only be replaced if the store is ready, otherwise the request is rejected with `409`.
 The file infos are not changed afterwards, they ensure the integrity of the files.
+The `etag` of a file is the ETag the store reported when the file infos were created.
+It only serves to detect changed files and is not a checksum to verify downloads, e.g. the ETag of a multipart upload in S3 is not the MD5 of the file.
 A failed store can be deleted and created again.
 
 Archives are resolved by a job of their own after the file infos have been created, so the other files can already be listed and downloaded.
