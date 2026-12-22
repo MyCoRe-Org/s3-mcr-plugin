@@ -94,16 +94,17 @@ works with rootless Docker, where the gateway of the network is no address of th
 the container are shown by `docker network ls` and `docker ps`.
 
 ## Behavior
-- Only `GET` is forwarded, and only paths of the form `/<derid>/<path>?token=<token>`. `.` and `..` segments, `;` and
-  encoded semicolons, dots, slashes and backslashes are rejected before the resolve servlet is asked, so files whose
-  name contains `;` or `\` cannot be downloaded through the proxy.
+- Only `GET` and `HEAD` are forwarded, the store is always asked with `GET`, and only paths of the form
+  `/<derid>/<path>?token=<token>`. `.` and `..` segments, `;` and encoded semicolons, dots, slashes and backslashes are
+  rejected before the resolve servlet is asked, so files whose name contains `;` or `\` cannot be downloaded through
+  the proxy.
 - Only presigned urls of `ALLOWED_UPSTREAM` are requested, other urls end in `403`.
 - `Range` is forwarded to the store.
 - `Content-Disposition` from the resolve servlet, `Content-Security-Policy: sandbox; default-src 'none'` and
   `X-Content-Type-Options: nosniff` are set.
-- Error responses of the store are replaced: `404` stays, `400`, `401`, `403` and `405` become `403`, redirects and
-  `5xx` become `502`. Cookies and the known `x-amz-*` headers are hidden, user metadata (`x-amz-meta-*`) is still
-  forwarded.
+- Error responses of the store are replaced: `404`, `412` and `416` keep their status, `410` becomes `404`, `400`,
+  `401`, `403` and `405` become `403`, redirects and `5xx` become `502`. Cookies and the known `x-amz-*` headers are
+  hidden, user metadata (`x-amz-meta-*`) is still forwarded.
 - `limit_req` and `limit_conn` per client, `429` when exceeded.
 - The access log contains the path, but not the token. Rejections by `limit_req` and `limit_conn` are not logged, but
   errors, e.g. a store or resolve servlet which cannot be reached, are logged with the request line and thus the

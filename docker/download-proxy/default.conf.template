@@ -78,6 +78,7 @@ server {
         auth_request_set $external_store_content_disposition $upstream_http_x_content_disposition;
 
         proxy_pass $external_store_upstream;
+        proxy_method GET;
         proxy_http_version 1.1;
         proxy_set_header Authorization "";
         proxy_set_header Cookie "";
@@ -122,6 +123,8 @@ server {
         proxy_intercept_errors on;
         error_page 400 401 403 405 = @forbidden;
         error_page 404 410 = @not_found;
+        error_page 412 = @precondition_failed;
+        error_page 416 = @range_not_satisfiable;
         error_page 301 302 303 307 308 500 501 502 503 504 = @bad_gateway;
     }
 
@@ -133,6 +136,16 @@ server {
     location @not_found {
         default_type text/plain;
         return 404 "Not Found\n";
+    }
+
+    location @precondition_failed {
+        default_type text/plain;
+        return 412 "Precondition Failed\n";
+    }
+
+    location @range_not_satisfiable {
+        default_type text/plain;
+        return 416 "Range Not Satisfiable\n";
     }
 
     location @bad_gateway {
