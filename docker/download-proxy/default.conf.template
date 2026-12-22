@@ -10,7 +10,7 @@ map $request_uri $external_store_valid_request {
 }
 
 map $external_store_download_url $external_store_upstream {
-    "~^${ALLOWED_UPSTREAM_REGEX}/" $external_store_download_url;
+    "~^${ALLOWED_UPSTREAM_REGEX}(?<external_store_path>/.*)$" "${UPSTREAM_TARGET}$external_store_path";
     default http://127.0.0.1:8081/rejected;
 }
 
@@ -48,7 +48,9 @@ server {
 
     location = /_resolve {
         internal;
-        proxy_pass ${RESOLVE_URL}$request_uri;
+        proxy_pass ${RESOLVE_TARGET}$request_uri;
+        proxy_ssl_name ${RESOLVE_HOST};
+        proxy_set_header Host ${RESOLVE_HOST};
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
         proxy_set_header Range "";
@@ -78,6 +80,8 @@ server {
         auth_request_set $external_store_content_disposition $upstream_http_x_content_disposition;
 
         proxy_pass $external_store_upstream;
+        proxy_ssl_name ${UPSTREAM_HOST};
+        proxy_set_header Host ${UPSTREAM_HOST};
         proxy_method GET;
         proxy_http_version 1.1;
         proxy_set_header Authorization "";

@@ -33,7 +33,7 @@ store, so the data does not pass the application server.
 | `RESOLVE_URL` | url of the resolve servlet with the id of the proxy, required |
 | `ALLOWED_UPSTREAM` | endpoint of the stores, only presigned urls starting with it are requested, required |
 | `REAL_IP_FROM` | addresses of the proxies in front of it, separated by comma, whose `X-Forwarded-For` is used for the limits, required |
-| `STATIC_HOSTS` | hosts of `RESOLVE_URL` and `ALLOWED_UPSTREAM` with a fixed address, e.g. `s3.example.org=192.0.2.10`, separated by comma, see [Limitations](#limitations) |
+| `STATIC_HOSTS` | hosts of `RESOLVE_URL` and `ALLOWED_UPSTREAM` with a fixed address, e.g. `s3.example.org=192.0.2.10`, separated by comma, see [Hosts without DNS entry](#hosts-without-dns-entry) |
 | `RESOLVE_KEY_FILE` | file with the key for the resolve servlet, without it the application has to allow the proxy without key |
 | `RESOLVER` | name servers for the hosts of `RESOLVE_URL` and `ALLOWED_UPSTREAM`, default from `/etc/resolv.conf`, without IPv6 addresses (`ipv6=off`) if the container has no IPv6 address |
 | `TRUSTED_CERTIFICATE` | certificates to verify `RESOLVE_URL` and the endpoint, default the system certificates, another file has to be mounted into the container |
@@ -119,8 +119,8 @@ the container are shown by `docker network ls` and `docker ps`.
 - TLS connections to `RESOLVE_URL` and the store are verified.
 - `/healthz` answers `200` for monitoring.
 
-## Limitations
+## Hosts without DNS entry
 nginx resolves the hosts of `RESOLVE_URL` and of the presigned urls with `RESOLVER` and ignores `/etc/hosts` and
 `extra_hosts`. A host which is only known by a static host entry has to be set in `STATIC_HOSTS`, e.g.
-`STATIC_HOSTS=s3.example.org=192.0.2.10`. This only works if its url has no port: nginx uses the fixed address only
-for urls without port, and port `443` for `https`, `80` for `http`. The certificate is still verified for the host.
+`STATIC_HOSTS=s3.example.org=192.0.2.10`. The port is the one of its url. The `Host` header and the verification of the
+certificate still use the host.
